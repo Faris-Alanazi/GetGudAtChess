@@ -1,0 +1,244 @@
+/* What lies over the shared board: arrows, square names, move marks and short move effects. The board itself (its squares and
+   their colours, the letters on its edge, the pieces) is in core/core.css.
+   Layers inside .cc-board, from the bottom: the drawn board (0), arrows (3), square names (5), marks and effects (6),
+   a page's own layer (10), touch drawing (15), the choice of a new piece (20), the piece in the hand (30).
+   An arrow is drawn over the pieces, but it starts at the edge of the piece it comes from and stops at the
+   edge of the piece it points at (arrows.ts), so it never covers either of them. */
+
+/* Every layer over the board is exactly as large as the board that was drawn and lies exactly on it: its size and place come
+   from the number core/room.ts writes (--board), not from the box around the board, which can be a few pixels larger. This
+   is what keeps an arrow on the exact centre of its piece. */
+.cc-arrows, .cc-names, .cc-fx-layer, .cc-draw-layer, .cc-over {
+  position: absolute;
+  top: 0;
+  left: var(--board-x);
+  width: var(--board, 100%);
+  height: var(--board, 100%);
+}
+
+/* Arrows: one filled shape each, a little see-through (the fill's own opacity, set in Board.tsx), over the pieces. */
+.cc-arrows { z-index: 3; pointer-events: none; }
+.cc-fx-on .cc-arrow { animation: cc-arrow-in 170ms ease-out both; }
+@keyframes cc-arrow-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* The name of every square, small, in its top-right corner. A picture of its own for the graphics card, always: while a piece
+   slides under them the browser would otherwise make one for that moment, and draw all 64 names a little differently. */
+.cc-names { z-index: 5; pointer-events: none; will-change: transform; }
+.cc-name {
+  position: absolute; width: 12.5%; height: 12.5%;
+  display: flex; justify-content: flex-end; align-items: flex-start;
+  padding: 0.35cqw 0.6cqw 0 0;
+  font-size: clamp(7px, 1.9cqw, 12px); font-weight: 700; line-height: 1; letter-spacing: -0.02em;
+}
+.cc-name.on-light { color: color-mix(in srgb, var(--sq-dark) 82%, black); }
+.cc-name.on-dark { color: color-mix(in srgb, var(--sq-light) 90%, white); }
+
+/* A layer of 8x8 cells over the board, for marks and effects. Never catches clicks. Cut to the board's round corners. */
+.cc-fx-layer { pointer-events: none; z-index: 6; border-radius: 10px; overflow: hidden; }
+.cc-fx-cell { position: absolute; width: 12.5%; height: 12.5%; }
+
+/* Short text marks: in a corner of the square, not over the piece. */
+.cc-corner-label {
+  position: absolute; top: 3%; left: 4%;
+  font-size: clamp(8px, 2.1cqw, 13px); font-weight: 800; line-height: 1;
+  padding: 0.15em 0.3em; border-radius: 0.35em;
+  color: #fff; background: rgb(15 18 25 / 0.72);
+}
+
+/* Board vision's "!" (a piece that lost its protector): a small round sign in the top-left corner of the square,
+   inside it, in the colour of its side (set in Board.tsx). The top-right corner is the move mark's. */
+.cc-sign {
+  position: absolute; top: 4%; left: 4%;
+  width: 32%; height: 32%; min-width: 14px; min-height: 14px;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 999px; color: #fff; font-weight: 900;
+  font-size: clamp(9px, 2.1cqw, 14px); line-height: 1;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.45), 0 0 0 1.5px rgb(255 255 255 / 0.92);
+}
+
+/* The move mark: a round badge ON the top-right corner of the square as seen on screen. 38% of the square wide; its centre 5% of the square inside from
+   the side and the top, so it overlaps the neighbours a little and never covers the middle of the piece.
+   On the board's edge it moves in just enough to stay on the board (cc-badge-edge-x / cc-badge-edge-y). */
+.cc-badge {
+  position: absolute; top: -14%; right: -14%;
+  width: 38%; height: 38%; min-width: 15px; min-height: 15px;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 999px; font-weight: 900;
+  font-size: clamp(8px, 2cqw, 13px); letter-spacing: -0.04em; line-height: 1;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.45), 0 0 0 1.5px rgb(255 255 255 / 0.92);
+  z-index: 2;
+  /* where the stamp starts from: the middle of the square, seen from the badge's place (in badge sizes:
+     the badge's centre is 45% of the square from the middle, 45 / 38 = 118%; 31% on the board's edge) */
+  --sx: -118%;
+  --sy: 118%;
+}
+.cc-badge.cc-badge-edge-x { right: 0; --sx: -82%; }
+.cc-badge.cc-badge-edge-y { top: 0; --sy: 82%; }
+.cc-badge svg { width: 62%; height: 62%; }
+
+/* ---------- Stamps: every mark lands on its square in its own way ----------
+   Each starts large over the middle of the square and lands in the corner. How long each takes, and what
+   happens when it lands (rings, sparks, flash, shake), is in stamps.ts. */
+.cc-fx-on .cc-stamp { animation-timing-function: cubic-bezier(0.3, 0, 0.2, 1); animation-fill-mode: both; }
+
+/* Brilliant: comes down from far, turning, lands hard, and settles. */
+.cc-fx-on .cc-stamp-brilliant { animation-name: cc-stamp-brilliant; }
+@keyframes cc-stamp-brilliant {
+  0% { transform: translate(var(--sx), var(--sy)) scale(3.2) rotate(-20deg); opacity: 0; }
+  20% { opacity: 1; }
+  55% { transform: translate(0, 0) scale(0.84) rotate(0deg); }
+  74% { transform: translate(0, 0) scale(1.16) rotate(3deg); }
+  100% { transform: translate(0, 0) scale(1) rotate(0deg); opacity: 1; }
+}
+
+/* Great: the same stamp, a little lighter. */
+.cc-fx-on .cc-stamp-great { animation-name: cc-stamp-great; }
+@keyframes cc-stamp-great {
+  0% { transform: translate(var(--sx), var(--sy)) scale(2.7) rotate(-14deg); opacity: 0; }
+  22% { opacity: 1; }
+  55% { transform: translate(0, 0) scale(0.88) rotate(0deg); }
+  76% { transform: translate(0, 0) scale(1.1); }
+  100% { transform: translate(0, 0) scale(1); opacity: 1; }
+}
+
+/* Best: a clean, firm stamp. */
+.cc-fx-on .cc-stamp-best { animation-name: cc-stamp-best; }
+@keyframes cc-stamp-best {
+  0% { transform: translate(var(--sx), var(--sy)) scale(2.3) rotate(-10deg); opacity: 0; }
+  25% { opacity: 1; }
+  55% { transform: translate(0, 0) scale(0.9) rotate(0deg); }
+  78% { transform: translate(0, 0) scale(1.07); }
+  100% { transform: translate(0, 0) scale(1); opacity: 1; }
+}
+
+/* Excellent: lighter and quicker. */
+.cc-fx-on .cc-stamp-excellent { animation-name: cc-stamp-excellent; }
+@keyframes cc-stamp-excellent {
+  0% { transform: translate(calc(var(--sx) * 0.6), calc(var(--sy) * 0.6)) scale(1.9) rotate(-6deg); opacity: 0; }
+  30% { opacity: 1; }
+  60% { transform: translate(0, 0) scale(0.93) rotate(0deg); }
+  100% { transform: translate(0, 0) scale(1); opacity: 1; }
+}
+
+/* Good: the lightest touch. */
+.cc-fx-on .cc-stamp-good { animation-name: cc-stamp-good; }
+@keyframes cc-stamp-good {
+  0% { transform: translate(calc(var(--sx) * 0.35), calc(var(--sy) * 0.35)) scale(1.55); opacity: 0; }
+  35% { opacity: 1; }
+  60% { transform: translate(0, 0) scale(0.95); }
+  100% { transform: translate(0, 0) scale(1); opacity: 1; }
+}
+
+/* Book: flips in like a page being turned. */
+.cc-fx-on .cc-stamp-book { animation-name: cc-stamp-book; transform-origin: 0% 50%; }
+@keyframes cc-stamp-book {
+  0% { transform: perspective(40cqw) rotateY(-105deg); opacity: 0; }
+  25% { opacity: 1; }
+  60% { transform: perspective(40cqw) rotateY(14deg); }
+  80% { transform: perspective(40cqw) rotateY(-6deg); }
+  100% { transform: perspective(40cqw) rotateY(0deg); opacity: 1; }
+}
+
+/* Inaccuracy: drops in a little off, and wobbles before it stands still. */
+.cc-fx-on .cc-stamp-inaccuracy { animation-name: cc-stamp-inaccuracy; }
+@keyframes cc-stamp-inaccuracy {
+  0% { transform: translate(calc(var(--sx) * 0.5), calc(var(--sy) * 0.5)) scale(1.9) rotate(16deg); opacity: 0; }
+  25% { opacity: 1; }
+  45% { transform: translate(0, 0) scale(0.94) rotate(11deg); }
+  62% { transform: translate(0, 0) scale(1) rotate(-8deg); }
+  80% { transform: translate(0, 0) rotate(4deg); }
+  100% { transform: translate(0, 0) rotate(0deg); opacity: 1; }
+}
+
+/* Mistake: a heavier stamp that lands crooked and straightens. */
+.cc-fx-on .cc-stamp-mistake { animation-name: cc-stamp-mistake; }
+@keyframes cc-stamp-mistake {
+  0% { transform: translate(var(--sx), var(--sy)) scale(2.6) rotate(15deg); opacity: 0; }
+  22% { opacity: 1; }
+  50% { transform: translate(0, 0) scale(0.86) rotate(7deg); }
+  72% { transform: translate(0, 0) scale(1.1) rotate(-3deg); }
+  100% { transform: translate(0, 0) scale(1) rotate(0deg); opacity: 1; }
+}
+
+/* Miss: slides in from the side, as the chance slid by. */
+.cc-fx-on .cc-stamp-miss { animation-name: cc-stamp-miss; }
+@keyframes cc-stamp-miss {
+  0% { transform: translate(calc(var(--sx) * 3.2), 0) scale(1.3); opacity: 0; }
+  30% { opacity: 1; }
+  60% { transform: translate(calc(var(--sx) * -0.14), 0) scale(1); }
+  80% { transform: translate(calc(var(--sx) * 0.06), 0); }
+  100% { transform: translate(0, 0); opacity: 1; }
+}
+
+/* Blunder: the heaviest. Comes down from very far, flattens, bounces. */
+.cc-fx-on .cc-stamp-blunder { animation-name: cc-stamp-blunder; }
+@keyframes cc-stamp-blunder {
+  0% { transform: translate(var(--sx), var(--sy)) scale(3.8) rotate(18deg); opacity: 0; }
+  18% { opacity: 1; }
+  45% { transform: translate(0, 0) scale(0.76) rotate(-4deg); }
+  62% { transform: translate(0, 0) scale(1.22) rotate(3deg); }
+  80% { transform: translate(0, 0) scale(0.95) rotate(0deg); }
+  100% { transform: translate(0, 0) scale(1); opacity: 1; }
+}
+
+/* When a stamp lands: the square lights up in the mark's colour for a moment ("ink")... */
+.cc-fx-ink { background: var(--fx, #fff); animation: cc-ink 420ms ease-out forwards; }
+@keyframes cc-ink {
+  from { opacity: 0.7; }
+  to { opacity: 0; }
+}
+/* ...and a ring spreads from it. */
+.cc-fx-ring { border-radius: 18%; border: 0.7cqw solid var(--fx, #60a5fa); animation: cc-ring 560ms ease-out both; }
+.cc-fx-ring.cc-fx-ring-2 { animation-delay: 150ms; }
+@keyframes cc-ring {
+  from { transform: scale(0.75); opacity: 1; }
+  to { transform: scale(1.85); opacity: 0; }
+}
+
+/* Capture: a brief flash on the square. */
+.cc-fx-capture { animation: cc-capture 420ms ease-out forwards; background: radial-gradient(circle, rgb(255 255 255 / 0.85) 0%, rgb(255 210 120 / 0.55) 45%, transparent 72%); }
+@keyframes cc-capture {
+  from { opacity: 1; transform: scale(0.6); }
+  to { opacity: 0; transform: scale(1.35); }
+}
+
+/* Game over: a short soft closing over the whole board. */
+.cc-fx-end { position: absolute; inset: 0; animation: cc-end 600ms ease-out forwards; background: radial-gradient(circle, transparent 35%, rgb(0 0 0 / 0.55) 100%); }
+@keyframes cc-end {
+  0% { opacity: 0; }
+  45% { opacity: 1; }
+  100% { opacity: 0.35; }
+}
+
+/* Brilliant: a burst of sparks. */
+.cc-spark {
+  position: absolute; left: 50%; top: 50%; width: 1.3cqw; height: 1.3cqw; margin: -0.65cqw;
+  background: var(--fx, #2dd4bf); border-radius: 2px; transform: rotate(45deg);
+  box-shadow: 0 0 6px var(--fx, #2dd4bf);
+  animation: cc-spark 580ms ease-out forwards;
+}
+@keyframes cc-spark {
+  0% { transform: translate(0, 0) rotate(45deg) scale(0.4); opacity: 1; }
+  70% { opacity: 1; }
+  100% { transform: translate(var(--dx), var(--dy)) rotate(225deg) scale(1); opacity: 0; }
+}
+
+/* Blunder: a brief red flash over the board. */
+.cc-fx-redflash { position: absolute; inset: 0; background: rgb(239 68 68 / 0.3); animation: cc-redflash 450ms ease-out forwards; }
+@keyframes cc-redflash { from { opacity: 1; } to { opacity: 0; } }
+
+/* The pen layer (pen.ts): while the pen is on, taps and drags draw. It lies over a page's own layer (tap
+   targets), so drawing works there too, and under the choice of a new piece. */
+.cc-draw-layer { z-index: 15; cursor: crosshair; touch-action: none; }
+
+/* A page's own layer over the board (tap targets, the choice of a new piece): the board's size and corners. */
+.cc-over { z-index: 10; border-radius: 10px; overflow: hidden; }
+.cc-over.cc-over-top { z-index: 20; }
+
+@media (prefers-reduced-motion: reduce) {
+  .cc-fx-capture, .cc-fx-ring, .cc-fx-ink, .cc-spark, .cc-fx-redflash, .cc-fx-end { display: none; }
+  .cc-badge, .cc-arrow { animation: none !important; }
+}

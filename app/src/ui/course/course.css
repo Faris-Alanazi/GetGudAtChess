@@ -1,0 +1,9 @@
+/* The openings course: a short gold glow when the name of the variation changes. */
+@keyframes cc-name-new {
+  0% { background: color-mix(in srgb, var(--color-accent) 30%, transparent); }
+  100% { background: transparent; }
+}
+.cc-name-new { animation: cc-name-new 1.6s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .cc-name-new { animation: none; }
+}

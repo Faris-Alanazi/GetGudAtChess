@@ -1,0 +1,76 @@
+/* The score bar beside the board (EvalBar.tsx): one look on every page. Colours are the app's palette (index.css):
+   the light part is the ink colour, the dark part the deep colour, the edge the line colour. */
+.cc-eval {
+  position: relative;
+  align-self: stretch;
+  flex-shrink: 0;
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--color-line, #3c4043);
+  border-radius: 8px;
+  background: var(--color-deep, #111315);
+  container-type: inline-size;
+}
+
+/* White's share, from White's end. Its height glides, not its scale: while something is scaled the browser paints it on a
+   layer of its own, and the letters of everything beside it turn from crisp to grey and back (seen in the side panel) */
+.cc-eval-fill {
+  position: absolute;
+  inset: 0;
+  background: var(--color-ink, #f5ebdd);
+  transition: height 350ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* a faint tick on both edges at the middle: a level game */
+.cc-eval-mid {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(50% - 0.5px);
+  height: 1px;
+  background: linear-gradient(to right, rgb(138 143 148 / 0.75) 0 5px, transparent 5px calc(100% - 5px), rgb(138 143 148 / 0.75) calc(100% - 5px));
+  pointer-events: none;
+}
+
+/* the score, inside the bar at the better side's end */
+.cc-eval-num {
+  position: absolute;
+  left: 0;
+  right: 0;
+  padding: 7px 2px;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+}
+/* a long mate ("−M12") a little smaller, so it never touches the edges */
+.cc-eval-num--tight { font-size: 12px; }
+.cc-eval-num--on-light { color: var(--color-deep, #111315); }
+.cc-eval-num--on-dark { color: var(--color-ink, #f5ebdd); }
+
+/* the narrower bar of a phone-sized frame: smaller figures, so "+10+" and "−M12" still fit */
+@container (max-width: 35px) {
+  .cc-eval-num {
+    padding-inline: 1px;
+    font-size: 11px;
+    letter-spacing: -0.03em;
+  }
+  .cc-eval-num--tight { font-size: 10px; }
+}
+
+/* no gliding with the board effects off (Settings) or when the computer asks for less motion */
+.cc-eval--still .cc-eval-fill { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .cc-eval-fill { transition: none; }
+}
+
+/* the engine is off (or a puzzle is not over yet): the bar's place stays, quiet and empty */
+.cc-eval--off {
+  background: color-mix(in srgb, var(--color-surface, #292a2d) 55%, transparent);
+  border-color: color-mix(in srgb, var(--color-line, #3c4043) 70%, transparent);
+}

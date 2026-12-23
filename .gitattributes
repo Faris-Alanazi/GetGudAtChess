@@ -1,0 +1,12 @@
+# Text files keep Unix line endings; the Windows start file keeps Windows line endings.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Never treated as text.
+*.wasm binary
+*.png binary
+*.jpg binary
+*.ico binary
+*.mp3 binary
+*.ogg binary

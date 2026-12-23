@@ -1,0 +1,276 @@
+// The Alapin: you play White against the Sicilian, 1.e4 c5 2.c3.
+// Built from what players worldwide answer. The idea is the Ponziani's: c3, then d4, then push a pawn at
+// the knight. The fifth reply worldwide, 2...Nf6 (6 in 100), has no line of its own (a position has room for four
+// replies): one of the traps shows what to play against it.
+import type { CourseLine, CoursePlan, CourseTrap, OpeningDef } from '../types';
+import { arrow, lineOf, m, square } from './write';
+
+const AL = [
+  m('e4', 'Pawn to the centre.'),
+  m('c5', 'The Sicilian: they hit d4 from the side.', [arrow('c5', 'd4', 'red')]),
+  m('c3', 'The Alapin: c3 gets ready for d4, as in the Ponziani.', [arrow('c3', 'd4', 'green')]),
+];
+
+// ---------- 2...Nc6 (38%) ----------
+const AL_NC6 = [...AL,
+  m('Nc6', 'A knight comes out. After 2...g6 or 2...a6 you play d4 too.'),
+  m('d4', 'Take the centre. If they take, your c-pawn takes back.', [arrow('c3', 'd4', 'green')]),
+  m('cxd4', 'They take.'),
+  m('cxd4', 'Take back: two pawns in the centre.', [square('d4', 'green'), square('e4', 'green')]),
+];
+const AL_E6 = [...AL_NC6,
+  m('e6', 'They get ready for ...d5.', [arrow('e6', 'd5', 'red')]),
+  m('Nf3', 'Knight out. It guards d4.', [arrow('f3', 'd4', 'green')]),
+];
+const AL_D5 = [...AL_NC6,
+  m('d5', 'They hit e4.', [arrow('d5', 'e4', 'red')]),
+  m('exd5', 'Take.'),
+  m('Qxd5', 'The queen takes back. Out there you can hit her.'),
+  m('Nf3', 'Guard d4: their queen and knight both hit it.', [arrow('f3', 'd4', 'green')]),
+];
+const AL_D5_BG4 = [...AL_D5,
+  m('Bg4', 'Their bishop pins your knight.', [arrow('g4', 'd1', 'red')]),
+  m('Be2', 'Break the pin, then castle.'),
+];
+const AL_D5_NF6 = [...AL_D5,
+  m('Nf6', 'A knight guards the queen.', [arrow('f6', 'd5', 'red')]),
+  m('Nc3', 'Knight out, and it hits the queen.', [arrow('c3', 'd5', 'green')]),
+];
+
+// ---------- 2...d6 (20%) ----------
+const AL_D6_X = [...AL,
+  m('d6', 'A quiet start.'),
+  m('d4', 'Take the centre. If they take, your c-pawn takes back.', [arrow('c3', 'd4', 'green')]),
+  m('cxd4', 'They take.'),
+  m('cxd4', 'Take back: two pawns in the centre.', [square('d4', 'green'), square('e4', 'green')]),
+];
+const AL_D6 = [...AL_D6_X,
+  m('Nf6', 'They hit e4. After 4...g6 or 4...a6 you play the same move.', [arrow('f6', 'e4', 'red')], ['g6', 'a6']),
+  m('Nc3', 'Guard e4 with the knight.', [arrow('c3', 'e4', 'green')]),
+];
+
+// ---------- 2...e6 (14%) ----------
+const AL_2E6 = [...AL,
+  m('e6', 'They get ready for ...d5.', [arrow('e6', 'd5', 'red')]),
+  m('d4', 'Take the centre. If they take, your c-pawn takes back.', [arrow('c3', 'd4', 'green')]),
+];
+const AL_2E6_X = [...AL_2E6,
+  m('cxd4', 'They take.'),
+  m('cxd4', 'Take back: two pawns in the centre.', [square('d4', 'green'), square('e4', 'green')]),
+];
+
+// ---------- 2...d5 (9%) ----------
+const AL_2D5 = [...AL,
+  m('d5', 'They hit e4 at once.', [arrow('d5', 'e4', 'red')]),
+  m('exd5', 'Take.'),
+  m('Qxd5', 'The queen takes back. Out there you can hit her.'),
+  m('d4', 'Take the centre. When c3 is free, your knight goes there and hits the queen.'),
+];
+const AL_2D5_NC6 = [...AL_2D5,
+  m('Nc6', 'They hit d4 again. After 4...Nf6 or 4...e6 you play the same move.', [arrow('c6', 'd4', 'red')], ['Nf6', 'e6']),
+  m('Nf3', 'Guard d4.', [arrow('f3', 'd4', 'green')]),
+];
+
+const al = lineOf('alapin', 'white');
+const ALAPIN: CourseLine[] = [
+  // 2...Nc6 3.d4 cxd4 4.cxd4 e6
+  al('alapin-nc6-e6-d5', [...AL_E6,
+    m('d5', 'They hit e4.', [arrow('d5', 'e4', 'red')]),
+    m('e5', 'Push past. You have more room, and their bishop on c8 is shut in.'),
+    m('Bb4+', 'Check. After 6...Nge7, 6...Qb6 or 6...Bd7 you play the same move.', [arrow('b4', 'e1', 'red')], ['Nge7', 'Qb6', 'Bd7', 'f6']),
+    m('Nc3', 'Knight to c3, check or no check. If their queen comes to a5, play Bd2.'),
+    m('Nge7', 'The other knight comes out.'),
+    m('Bd3', 'Bishop out, then castle. After ...Qb6 and ...Bd7 play a3 first, or d4 falls.', [arrow('d3', 'h7', 'green')]),
+  ]),
+  al('alapin-nc6-e6-nf6', [...AL_E6,
+    m('Nf6', 'They hit e4. After 5...Bb4+ or 5...d6 you play the same move.', [arrow('f6', 'e4', 'red')], ['Bb4+', 'd6']),
+    m('Nc3', 'Guard e4 with the knight.', [arrow('c3', 'e4', 'green')]),
+    m('Bb4', 'Their bishop pins that knight to your king.', [arrow('b4', 'e1', 'red')]),
+    m('Bd3', 'Guard e4 again and get ready to castle.', [arrow('d3', 'e4', 'green')]),
+    m('O-O', 'They castle one move too soon. After 7...d5 you play the same move.', undefined, ['d5']),
+    m('e5', 'Kick the knight.', [arrow('e5', 'f6', 'green')]),
+    m('Nd5', 'The knight jumps to the middle.'),
+    m('Bxh7+', 'The same gift as in the Ponziani: it pulls their king out.', [arrow('h7', 'g8', 'green')]),
+    m('Kxh7', 'The king takes it.'),
+    m('Ng5+', 'Knight in with check. If the king comes out to g6, play h4 next.', [arrow('g5', 'h7', 'green')]),
+    m('Kg8', 'The king goes back.'),
+    m('Qd3', 'The queen aims at h7: mate is one move away.', [arrow('d3', 'h7', 'green')]),
+  ]),
+  // 2...Nc6 3.d4 cxd4 4.cxd4 d5
+  al('alapin-nc6-d5-bxf3', [...AL_D5_BG4,
+    m('Bxf3', 'They trade the bishop for your knight.'),
+    m('Bxf3', 'Take back: your bishop hits the queen.', [arrow('f3', 'd5', 'green')]),
+    m('Qxd4', 'She grabs a pawn. Most people do, and it loses her.'),
+    m('Bxc6+', 'Take the knight with check. Your own queen now looks at theirs.', [arrow('c6', 'e8', 'green'), arrow('d1', 'd4', 'green')]),
+    m('bxc6', 'They must deal with the check.'),
+    m('Qxd4', 'Take the queen: you win her for a pawn.'),
+  ]),
+  al('alapin-nc6-d5-bg4-nf6', [...AL_D5_BG4,
+    m('Nf6', 'A knight guards the queen.', [arrow('f6', 'd5', 'red')]),
+    m('Nc3', 'Knight out, and it hits the queen. If she goes to a5, just castle.', [arrow('c3', 'd5', 'green')]),
+    m('Qd8', 'The queen goes home.', undefined, ['Qd7', 'Qd6']),
+    m('d5', 'Push at the knight, as in the Ponziani.', [arrow('d5', 'c6', 'green')]),
+  ]),
+  al('alapin-nc6-d5-bg4-e6', [...AL_D5_BG4,
+    m('e6', 'They guard the queen. After 7...O-O-O you play the same move.', undefined, ['O-O-O']),
+    m('Nc3', 'Knight out, and it hits the queen.', [arrow('c3', 'd5', 'green')]),
+    m('Bb4', 'They pin the knight. If the queen steps away instead, castle too.', [arrow('b4', 'e1', 'red')], ['Qa5', 'Qd8']),
+    m('O-O', 'Castle: your king is safe, and the rook is ready for e1.'),
+  ]),
+  al('alapin-nc6-d5-nf6', [...AL_D5_NF6,
+    m('Qd8', 'The queen goes home.'),
+    m('d5', 'Push at the knight, as in the Ponziani.', [arrow('d5', 'c6', 'green')]),
+    m('Nb4', 'It jumps forward, and that loses it.'),
+    m('Qa4+', 'Check, and the queen hits the knight too: you win it.', [arrow('a4', 'e8', 'green'), arrow('a4', 'b4', 'green')]),
+  ]),
+  al('alapin-nc6-d5-nf6-qa5', [...AL_D5_NF6,
+    m('Qa5', 'The queen steps to the side.', undefined, ['Qh5']),
+    m('d5', 'Push at the knight here too.', [arrow('d5', 'c6', 'green')]),
+  ]),
+  // 2...Nc6 3.d4 cxd4 4.cxd4, the other answers
+  al('alapin-nc6-d6', [...AL_NC6,
+    m('d6', 'A quiet move. After 4...e5 you play the same move.', undefined, ['e5']),
+    m('d5', 'Push at the knight, as in the Ponziani.', [arrow('d5', 'c6', 'green')]),
+    m('Ne5', 'It jumps to e5.'),
+    m('f4', 'Kick it again.', [arrow('f4', 'e5', 'green')]),
+    m('Ng6', 'It steps back.', undefined, ['Nd7']),
+    m('Nf3', 'Knight out. Next: the other knight, the bishop, and castle.'),
+  ]),
+  al('alapin-nc6-g6', [...AL_NC6,
+    m('g6', 'They want the bishop on g7.'),
+    m('d5', 'Push at the knight, as in the Ponziani.', [arrow('d5', 'c6', 'green')]),
+    m('Ne5', 'It jumps to e5. Here that is a mistake.'),
+    m('f4', 'Kick it: it has no safe square, so you win it. After ...Qa5+ block with Bd2.', [arrow('f4', 'e5', 'green')]),
+  ]),
+  // 2...d6 3.d4 cxd4 4.cxd4
+  al('alapin-d6', [...AL_D6,
+    m('g6', 'They want the bishop on g7. After 5...a6 you play the same move.', undefined, ['a6']),
+    m('Nf3', 'The other knight comes out. Next: the bishop to e2, then castle.'),
+    m('Bg7', 'There it is.'),
+    m('Be2', 'Bishop out, ready to castle.', [arrow('e1', 'g1', 'green')]),
+    m('O-O', 'They castle.'),
+    m('O-O', 'Castle. Next: the bishop to e3 and a rook to e1.'),
+  ]),
+  al('alapin-d6-nf6-e6', [...AL_D6,
+    m('e6', 'A small wall: pawns on d6 and e6.'),
+    m('Nf3', 'The other knight comes out. Next: the bishop, then castle.'),
+  ]),
+  al('alapin-d6-nc6', [...AL_D6,
+    m('Nc6', 'The other knight comes out.'),
+    m('d5', 'Push at it, as in the Ponziani.', [arrow('d5', 'c6', 'green')]),
+    m('Ne5', 'It jumps to e5.'),
+    m('f4', 'Kick it again.', [arrow('f4', 'e5', 'green')]),
+    m('Ng6', 'It steps back.', undefined, ['Ned7']),
+    m('Nf3', 'Knight out. Next: the bishop, then castle.'),
+  ]),
+  al('alapin-d6-e6', [...AL_D6_X,
+    m('e6', 'A small wall: pawns on d6 and e6.'),
+    m('Nc3', 'Knight out, and e4 is guarded for later.', [arrow('c3', 'e4', 'green')]),
+    m('Nf6', 'They hit e4. After any other quiet move you play the same.', [arrow('f6', 'e4', 'red')], ['Nc6', 'a6', 'Be7']),
+    m('Nf3', 'The other knight comes out. Next: the bishop, then castle.'),
+  ]),
+  // 2...e6 3.d4
+  al('alapin-e6-d5', [...AL_2E6,
+    m('d5', 'They hit e4.', [arrow('d5', 'e4', 'red')]),
+    m('e5', 'Push past. Now it is the same game as in the French Advance of this course.'),
+  ]),
+  al('alapin-e6-nc6', [...AL_2E6,
+    m('Nc6', 'They hit d4 with the knight.', [arrow('c6', 'd4', 'red')]),
+    m('d5', 'Push at it, as in the Ponziani.', [arrow('d5', 'c6', 'green')]),
+  ]),
+  al('alapin-e6-cxd4-d5', [...AL_2E6_X,
+    m('d5', 'They hit e4.', [arrow('d5', 'e4', 'red')]),
+    m('e5', 'Push past. You have more room, and their bishop on c8 is shut in.'),
+  ]),
+  al('alapin-e6-cxd4-nf6', [...AL_2E6_X,
+    m('Nf6', 'They hit e4. After 4...a6, 4...Bb4+ or 4...d6 you play the same move.', [arrow('f6', 'e4', 'red')], ['a6', 'Bb4+', 'd6']),
+    m('Nc3', 'Guard e4. Next: the other knight, the bishop, and castle.', [arrow('c3', 'e4', 'green')]),
+  ]),
+  // 2...d5 3.exd5 Qxd5 4.d4
+  al('alapin-d5-cxd4', [...AL_2D5,
+    m('cxd4', 'They take.'),
+    m('cxd4', 'Take back: now c3 is free for your knight.'),
+    m('Nc6', 'They hit d4 again. After any other move you play the same.', [arrow('c6', 'd4', 'red')], ['Nf6', 'e6', 'e5']),
+    m('Nf3', 'Guard d4. Next: the knight to c3, and it hits the queen.', [arrow('f3', 'd4', 'green')]),
+  ]),
+  al('alapin-d5-nc6-cxd4', [...AL_2D5_NC6,
+    m('cxd4', 'They take.'),
+    m('cxd4', 'Take back. Next: the knight to c3, and it hits the queen.'),
+  ]),
+  al('alapin-d5-nc6-bg4', [...AL_2D5_NC6,
+    m('Bg4', 'Their bishop pins your knight.', [arrow('g4', 'd1', 'red')]),
+    m('Be2', 'Break the pin, then castle.'),
+  ]),
+];
+
+const PLANS: CoursePlan[] = [
+  {
+    title: 'Two pawns in the centre',
+    text: 'First c3, then d4. When they take on d4, your c-pawn takes back, just as in the Ponziani. Your two pawns rule the middle of the board.',
+    moves: ['e4', 'c5', 'c3', 'Nc6', 'd4', 'cxd4', 'cxd4'],
+    draw: [square('d4', 'green'), square('e4', 'green')],
+  },
+  {
+    title: 'Chase the knight with your pawns',
+    text: 'A knight on c6 is a target: push d5. When it lands on e5, kick it again with f4. While it runs, your centre grows.',
+    moves: ['e4', 'c5', 'c3', 'Nc6', 'd4', 'cxd4', 'cxd4', 'd6', 'd5', 'Ne5', 'f4'],
+    draw: [arrow('f4', 'e5', 'green'), square('d5', 'green'), square('e4', 'green')],
+  },
+  {
+    title: 'Hit the queen on d5',
+    text: 'When they play ...d5, take, and let the queen come. One knight guards d4 from f3, the other hits her from c3. She must move again, and you get a free move.',
+    moves: ['e4', 'c5', 'c3', 'd5', 'exd5', 'Qxd5', 'd4', 'cxd4', 'cxd4', 'Nc6', 'Nf3', 'Nf6', 'Nc3'],
+    draw: [arrow('c3', 'd5', 'green'), arrow('f3', 'd4', 'green')],
+  },
+];
+
+const TRAPS: CourseTrap[] = [
+  {
+    id: 'alapin-trap-queen',
+    title: 'The pawn that costs a queen',
+    whose: 'yours',
+    text: 'Once their queen leaves d5, your bishop on f3 sees the knight on c6. You take it with check, and your own queen takes theirs.',
+    moves: [
+      ...AL_D5_BG4,
+      m('Bxf3', 'They trade the bishop for your knight.'),
+      m('Bxf3', 'Take back: your bishop hits the queen.', [arrow('f3', 'd5', 'green')]),
+      m('Qxd4', 'The mistake, and three in four players make it: the pawn on d4 was bait.'),
+      m('Bxc6+', 'Take the knight with check. Now your queen looks at theirs, and it is their king who is in check.', [arrow('c6', 'e8', 'green'), arrow('d1', 'd4', 'green')]),
+      m('bxc6', 'They deal with the check.'),
+      m('Qxd4', 'Take the queen. You gave one pawn for her.'),
+    ],
+    mistake: 16,
+  },
+  {
+    id: 'alapin-trap-nf6',
+    title: 'One pawn too many',
+    whose: 'yours',
+    text: 'They were busy taking pawns and forgot the knight on d5: your queen takes it. This is also how you meet 2...Nf6: push e5 at the knight, then play d4 and Nf3.',
+    moves: [
+      ...AL,
+      m('Nf6', 'They hit e4 at once. It is their best answer.', [arrow('f6', 'e4', 'red')]),
+      m('e5', 'Kick the knight.', [arrow('e5', 'f6', 'green')]),
+      m('Nd5', 'It jumps to the middle.'),
+      m('d4', 'Take the centre.'),
+      m('cxd4', 'They take.'),
+      m('Nf3', 'No hurry to take back: first a knight comes out.', [arrow('f3', 'd4', 'green')]),
+      m('dxc3', 'The mistake: a second pawn, and now nothing stands between your queen and their knight.'),
+      m('Qxd5', 'Take the knight.'),
+      m('cxb2', 'They take one more pawn.'),
+      m('Bxb2', 'Take back. You are a piece up for two pawns, and all your pieces come out fast.'),
+    ],
+    mistake: 10,
+  },
+];
+
+export const OPENING: OpeningDef = {
+  id: 'alapin', side: 'white', title: 'Alapin', start: '1.e4 c5 2.c3', main: false, style: 'solid',
+  idea: 'Pawn to c3, then d4: the same two centre pawns as in the Ponziani.',
+  why: 'Sicilian players want a wild game that they know by heart. You give them yours instead: the same centre and the same pawn pushes as in the Ponziani.',
+  careful: 'Their best answer is 2...Nf6: push e5 at the knight, then play d4 and Nf3. The game is about even then.',
+  reached: ['e4', 'c5', 'c3'],
+  picture: ['e4', 'c5', 'c3', 'd6', 'd4', 'cxd4', 'cxd4', 'Nf6', 'Nc3'],
+  plans: PLANS,
+  traps: TRAPS,
+  lines: ALAPIN,
+};

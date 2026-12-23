@@ -1,0 +1,20 @@
+node_modules/
+dist/
+app/local-data/
+app/local-backups/
+.env*
+*.env.local
+*.local.*
+keys.txt
+/data/
+.vite*/
+*.log
+
+# Personal notes and data kept beside the app: never part of the repository.
+/docs/
+/reports/
+/research_notes/
+/research_scripts/
+/.claude/
+/backups/
+.playwright-mcp/

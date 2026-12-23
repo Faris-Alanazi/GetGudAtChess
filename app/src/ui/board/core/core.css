@@ -1,0 +1,194 @@
+/* The board itself (BoardCore.tsx): its frame, the coloured squares, the letters on its edge, the pieces and the piece in
+   the hand. What lies over it (arrows, names, marks, effects) is in ../board-effects.css, the pictures of the pieces are
+   in ../pieces.css. From the bottom: coloured squares, letters (1), pieces (2). */
+
+/* Every square is a whole number of screen pixels, so the board can be a few pixels smaller than the room it is given.
+   room.ts measures the room and writes the size of the drawn board here: --board. The board and every layer over it take
+   their size and place from that number and never from this box. Measured from the box, an arrow drifts off the centre of
+   its piece, more with every file towards the right edge. */
+.cc-board {
+  container-type: inline-size;
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  /* as tall as the board that was drawn (before it is drawn: a square, from the line above) */
+  height: var(--board, auto);
+  /* Where the drawn board begins: the leftover pixels are shared by both sides. The size is a hair more than its whole
+     pixels (geometry.ts), so half of what is left is a hair less; without it back, a board between two screen pixels
+     would go to the left one. */
+  --board-x: calc((100% - var(--board, 100%)) / 2 + 0.02px);
+  /* One stacking order for everything on the board: the drawn board, then arrows, then marks. */
+  isolation: isolate;
+}
+/* What room.ts measures: a line as wide as the room. It has no height, so the height of the box above never moves it. */
+.cc-room {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 0;
+}
+
+/* The drawn board, in the middle of the leftover pixels: round corners, a shadow, two colours: a8 (top left) light, a1 dark. */
+.cc-drawn {
+  position: absolute;
+  top: 0;
+  left: var(--board-x);
+  width: var(--board, 100%);
+  height: var(--board, 100%);
+  /* pieces and squares stay among themselves, under the arrows */
+  z-index: 0;
+  overflow: hidden;
+  border-radius: 10px;
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.35);
+  background-color: var(--sq-light);
+  background-image: conic-gradient(var(--sq-dark) 0 90deg, transparent 0 180deg, var(--sq-dark) 0 270deg, transparent 0);
+  background-size: 25% 25%;
+  -webkit-user-select: none;
+  user-select: none;
+}
+/* A board to work on (not a small picture of a position). */
+.cc-drawn.live { cursor: pointer; }
+/* Here a finger moves pieces; on every other board it scrolls the page. */
+.cc-drawn.can-move { touch-action: none; }
+
+/* ---------------- The coloured squares ----------------
+   Of two rules with the same weight the later one wins: the colour of a drawing or of a move mark lies over the last
+   move, the picked piece and the check. A legal square wins over them all. */
+.cc-square {
+  position: absolute;
+  width: 12.5%;
+  height: 12.5%;
+}
+.cc-square.last-move { background-color: var(--sq-last); }
+.cc-square.selected { background-color: var(--sq-selected); }
+/* Where the picked piece may go: a dot, a ring round a piece it can take, the whole square under the pointer. */
+.cc-square.move-dest { background: radial-gradient(var(--sq-dot) 19%, transparent 20%); }
+.cc-square.oc.move-dest { background: radial-gradient(transparent 0%, transparent 79%, var(--sq-dot) 80%); }
+.cc-square.move-dest:hover,
+.cc-square.move-dest.hover { background: var(--sq-dot); }
+/* A king in check stands on a plain red square (no glow, nothing over the piece). */
+.cc-square.check {
+  background: #de3b3b;
+  box-shadow: inset 0 0 0 0.35cqw rgb(120 10 10 / 0.5);
+}
+.cc-board.cc-fx-on .cc-square.check { animation: cc-check-in 420ms ease-out; }
+@keyframes cc-check-in {
+  from { filter: brightness(1.9); }
+  to { filter: none; }
+}
+
+/* The five drawing colours. Lighter than the arrows of the same colour, so an arrow's head still shows when it ends on a
+   coloured square. */
+.cc-square.hl-red { background-color: rgb(255 141 128 / 0.94); }
+.cc-square.hl-green { background-color: rgb(104 214 138 / 0.9); }
+.cc-square.hl-yellow { background-color: rgb(250 214 80 / 0.9); }
+.cc-square.hl-blue { background-color: rgb(124 195 247 / 0.94); }
+.cc-square.hl-orange { background-color: rgb(255 200 74 / 0.94); }
+.cc-square.hl-pending { box-shadow: inset 0 0 0 3px rgb(255 255 255 / 0.85); }
+
+/* A dashed red ring round a piece: right after my own move, they can take it (Safe?, the last line of every step).
+   It is drawn over the square, never as its colour, so a square that is also the last move, or wears a move mark's
+   colour, keeps both. A thin white edge keeps the dashes clear on a red square. */
+.cc-square.hl-ring::after {
+  content: ''; position: absolute; inset: 5%;
+  border: max(2px, 0.55cqw) dashed #d81e1e; border-radius: 50%;
+  filter: drop-shadow(0 0 1.5px rgb(255 255 255 / 0.95));
+}
+
+/* A move's square takes the colour of its mark. The colours live in one place (labels.ts) and arrive as --m-* variables. */
+.cc-square.hl-m-brilliant { background-color: color-mix(in srgb, var(--m-brilliant) 76%, transparent); }
+.cc-square.hl-m-great { background-color: color-mix(in srgb, var(--m-great) 76%, transparent); }
+.cc-square.hl-m-best { background-color: color-mix(in srgb, var(--m-best) 76%, transparent); }
+.cc-square.hl-m-excellent { background-color: color-mix(in srgb, var(--m-excellent) 76%, transparent); }
+.cc-square.hl-m-good { background-color: color-mix(in srgb, var(--m-good) 76%, transparent); }
+.cc-square.hl-m-book { background-color: color-mix(in srgb, var(--m-book) 76%, transparent); }
+.cc-square.hl-m-inaccuracy { background-color: color-mix(in srgb, var(--m-inaccuracy) 76%, transparent); }
+.cc-square.hl-m-mistake { background-color: color-mix(in srgb, var(--m-mistake) 76%, transparent); }
+.cc-square.hl-m-miss { background-color: color-mix(in srgb, var(--m-miss) 76%, transparent); }
+.cc-square.hl-m-blunder { background-color: color-mix(in srgb, var(--m-blunder) 76%, transparent); }
+
+/* ---------------- The letters and numbers on the edge ----------------
+   As chess.com draws them: small letters a to h in the bottom-right corner of the squares of the bottom row, and the
+   numbers 1 to 8 in the top-left corner of the squares of the left-hand column, each in the colour of the other kind of
+   square. */
+.cc-letters {
+  position: absolute;
+  left: 0;
+  z-index: 1;
+  display: flex;
+  pointer-events: none;
+  font-size: clamp(9px, 1.9cqw, 18px);
+  font-weight: 700;
+  line-height: 1;
+}
+.cc-letters > span { flex: 1 1 0; }
+.cc-letters.ranks { top: 0; width: 12.5%; height: 100%; flex-flow: column; }
+.cc-letters.ranks > span { padding: 0.4cqw 0 0 0.45cqw; }
+.cc-letters.files { bottom: 0; width: 100%; height: 12.5%; align-items: flex-end; }
+.cc-letters.files > span { padding: 0 0.5cqw 0.35cqw 0; text-align: right; }
+.cc-letters > .on-light { color: var(--sq-dark); }
+.cc-letters > .on-dark { color: var(--sq-light); }
+/* Hidden when turned off in Settings, or when every square shows its name. */
+.cc-coords-off .cc-letters { display: none; }
+
+/* ---------------- The pieces ----------------
+   A piece lies in the top left corner and is moved to its square in steps of its own size, so a slide costs the browser
+   no new layout. pieces.css says which picture each one has (--pc). */
+.cc-piece {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  width: 12.5%;
+  height: 12.5%;
+  background: var(--pc) center / 100% 100% no-repeat;
+  /* the square under it hears the pointer */
+  pointer-events: none;
+  /* When the position changes again before a piece has arrived, it goes on from where it is. */
+  transition: transform var(--slide, 0ms) cubic-bezier(0.65, 0, 0.35, 1);
+}
+/* It came to its square in the last move: it passes over the others. */
+.cc-piece.moved { z-index: 3; }
+/* It stands there at once: he put it there himself, or the board was turned. */
+.cc-piece.still { transition: none; }
+/* Its place while it hangs in the hand. */
+.cc-piece.pale { opacity: 0.3; }
+/* It was taken: it fades out under the piece that takes it. */
+.cc-piece[data-gone] {
+  z-index: 1;
+  opacity: 0;
+  transition: opacity var(--slide, 0ms) cubic-bezier(0.65, 0, 0.35, 1), transform var(--slide, 0ms) cubic-bezier(0.65, 0, 0.35, 1);
+}
+/* The piece in the hand hangs over everything, also beside the board. */
+.cc-piece.cc-hand {
+  z-index: 30;
+  width: calc(var(--board) / 8);
+  height: calc(var(--board) / 8);
+  transition: none;
+  will-change: transform;
+}
+.cc-board:has(> .cc-hand) { z-index: 30; }
+
+/* The 'symbols' set: flat one-colour shapes, cut from the classic pictures. They used to be letters from a font; those
+   carry crosses on the king and the bishop, and the app shows no cross on any piece. Same size as the classic pictures, so
+   arrows end at the same edges. */
+.pieces-symbols .cc-piece { background-image: none; }
+.pieces-symbols .cc-piece::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  -webkit-mask: var(--pc) center / 100% 100% no-repeat;
+  mask: var(--pc) center / 100% 100% no-repeat;
+}
+.pieces-symbols .cc-piece.white::before { background-color: #fafafa; }
+.pieces-symbols .cc-piece.black::before { background-color: #15171c; }
+/* a thin edge in the other colour, and a soft shadow, so the flat shapes stand clear of any square */
+.pieces-symbols .cc-piece.white {
+  filter: drop-shadow(0 0 0.12cqw #1a1a1a) drop-shadow(0 0 0.12cqw #1a1a1a) drop-shadow(0 0.3cqw 0.5cqw rgb(0 0 0 / 0.3));
+}
+.pieces-symbols .cc-piece.black {
+  filter: drop-shadow(0 0 0.1cqw #d9dce3) drop-shadow(0 0.3cqw 0.5cqw rgb(0 0 0 / 0.22));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cc-board.cc-fx-on .cc-square.check { animation: none; }
+}

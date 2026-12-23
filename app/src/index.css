@@ -1,0 +1,104 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg: #202124;
+  --color-sunk: #18191b;
+  --color-surface: #292a2d;
+  --color-raised: #35363a;
+  --color-line: #3c4043;
+  --color-deep: #111315;
+  --color-ink: #F5EBDD;
+  --color-muted: #b3aca2;
+  --color-accent: #F5B82E;
+  --color-good: #81b64c;
+  --color-warn: #ff9f43;
+  --color-bad: #f97a7a;
+  --color-info: #60a5fa;
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --radius-card: 16px;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+::selection {
+  background: rgb(245 184 46 / 0.3);
+}
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line) transparent;
+}
+:focus-visible {
+  outline: 2px solid var(--color-info);
+  outline-offset: 2px;
+}
+/* An ordinary page keeps the place of the scroll bar, so its content stands in the same place whether the page is long
+   or short. A board page never scrolls and keeps the full width. */
+html:has([data-page]) {
+  scrollbar-gutter: stable;
+}
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------- Bottom menu (narrow screens) ---------------- */
+
+/* How tall the bottom menu is, for things that sit just above it (the "Next" button of a puzzle).
+   Taller while the engine-run line is shown on top of it. */
+:root {
+  --bar-h: 3.5rem;
+}
+:root:has(.cc-run-strip) {
+  --bar-h: 5.75rem;
+}
+
+/* ---------------- Full screen ---------------- */
+
+/* How wide a board may grow so that it still fits the height of the window. Bigger in full screen. */
+:root {
+  --board-fit: calc(100vh - 150px);
+}
+html.cc-focus {
+  --board-fit: calc(100vh - 76px);
+}
+/* Things that are not needed while playing are hidden in full screen. */
+html.cc-focus .cc-focus-hide {
+  display: none !important;
+}
+
+/* Move strip */
+.move-chip[aria-current="true"] {
+  background: var(--color-raised);
+  box-shadow: inset 0 0 0 1px var(--color-line);
+}
+
+@keyframes cc-fade-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+.cc-fade-in {
+  animation: cc-fade-in 160ms ease-out;
+}
+/* A line of the coach: it waits for its turn (an animation-delay on the line) and stays hidden until then. */
+.cc-say {
+  animation: cc-fade-in 220ms ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cc-say { animation: none; }
+}

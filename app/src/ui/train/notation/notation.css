@@ -1,0 +1,24 @@
+/* The notation trainer never shows square names on its board: not the edge letters, not the names in the squares. */
+.nt-board .cc-names,
+.nt-board .cc-letters { display: none !important; }
+
+/* Right or wrong: the squares of the answer light up for a moment. */
+@keyframes nt-glow {
+  from { box-shadow: inset 0 0 0 5px rgb(255 255 255 / 0.75); filter: brightness(1.3); }
+  to { box-shadow: inset 0 0 0 0 rgb(255 255 255 / 0); filter: none; }
+}
+.nt-board .cc-square.hl-green,
+.nt-board .cc-square.hl-red { animation: nt-glow 0.4s ease-out; }
+
+/* The big target over the board: there at once, gone after 1 s with a 0.3 s fade (drill.ts BIG_SHOW_MS, BIG_FADE_MS). */
+@keyframes nt-flash {
+  0% { opacity: 1; transform: scale(0.94); }
+  8% { transform: scale(1); }
+  77% { opacity: 1; }
+  100% { opacity: 0; transform: scale(1); }
+}
+.nt-flash { animation: nt-flash 1.3s ease-out forwards; }
+
+/* The streak grows for a moment on a right answer. */
+@keyframes nt-pop { 40% { transform: scale(1.45); color: var(--color-good); } }
+.nt-pop { animation: nt-pop 0.35s ease-out; }
