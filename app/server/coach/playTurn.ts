@@ -3,14 +3,16 @@
 // for it he hears what to look at. Asked plainly once more in the same position, he hears the move and why. How often he has
 // asked is counted here, not by the model.
 import type { EngineLine } from '../../src/contracts/types';
-import { sanToWords, type PlayContext } from '../../src/coach/protocol';
+import { MAX_MESSAGE, sanToWords, type PlayContext } from '../../src/coach/protocol';
 import { standing } from '../../src/coach/brain/scene';
+import { cannotPlay } from '../../src/coach/brain/hear/moves';
 import { DRILL_ACCEPT_WITHIN } from '../../src/contracts/config';
 import { nullMoveFen, uciToSan } from '../../src/core/board';
+import { writeWanted } from '../../src/core/cantPlay';
 import { turnOf } from './bill';
 import type { ChatDeps, ChatRequest } from './chat';
 import { findMentions } from './check';
-import type { Part } from './claude';
+import { thinks, type Part } from './claude';
 import { coachSettings } from './data';
 import { posKey } from './drawing';
 import { applyBoardState } from './game';
@@ -34,9 +36,6 @@ const SENTENCES = 2;
 /** When he wants it explained. */
 const SENTENCES_MORE = 4;
 const MORE = /\b(tell me more|explain|in detail|details|go deeper|more about)\b/i;
-/** Room for thinking, tool calls and words together. */
-const ROOM = 12_000;
-const MAX_LETTERS = 2000;
 /** He has talked about this many positions of one game at most; the oldest is forgotten first. */
 const POSITIONS = 60;
 
@@ -88,6 +87,12 @@ function hintNote(x: Lead | null, wants: 'move' | 'help', times: number): string
   ].join('\n');
 }
 
+/** A move he speaks of that the board will not take, and why: the coach must not send him to play it. */
+function barredNote({ why, named }: { why: string; named: Parameters<typeof writeWanted>[0] }): string {
+  const san = writeWanted(named);
+  return `${san ? `${sanToWords(san)} (${san}): the player` : 'The player'} speaks of a move that cannot be played now. Why, said to the player: "${why}" When that is the move they mean, tell them so with the reason. Never say "play it" about it.`;
+}
+
 // ---------- the turn ----------
 
 export async function runPlayTurn(req: ChatRequest, emit: Emit, { stream, engine }: ChatDeps): Promise<CoachSessionRecord> {
@@ -98,9 +103,8 @@ export async function runPlayTurn(req: ChatRequest, emit: Emit, { stream, engine
   const fen = last?.fenAfter ?? p.startFen;
   const over = overNote(fen, p), hisTurn = SIDE(fen) === him && !over;
 
-  const { chatModel } = await coachSettings();
-  const s = await sessionFor(req.sessionId, 'play', undefined, chatModel);
-  const words = String(req.message ?? '').slice(0, MAX_LETTERS).trim() || 'Go on.', said = readSaid(req.said);
+  const s = await sessionFor(req.sessionId, 'play', undefined, await coachSettings());
+  const words = String(req.message ?? '').slice(0, MAX_MESSAGE).trim() || 'Go on.', said = readSaid(req.said);
   const { here, before } = hereOf(s, p, posKey(fen), said);
   const lines: EngineLine[] = hisTurn ? await lookBefore(engine, fen, PLAY_CHECK_NODES.fast).catch(() => []) : [];
   const theirs = last && last.color !== him ? last : undefined;
@@ -119,9 +123,11 @@ export async function runPlayTurn(req: ChatRequest, emit: Emit, { stream, engine
     fen: board, him, known,
     good: lines.filter((l) => l.win >= lines[0].win - DRILL_ACCEPT_WITHIN).map((l) => l.uci),
     ...(theirs ? { last: { to: theirs.uci.slice(2, 4), took: theirs.san.includes('x') } } : {}),
+    reveal: (names) => reveal(names),
   };
   let own = x?.own[here.told ? 2 : here.move + here.help > 1 ? 1 : 0] ?? (wants ? GENERAL_OWN : undefined);
   let named: string[] = [];
+  const barred = hisTurn ? cannotPlay(words, { fen, me: him, ...(last ? { last: last.uci.slice(2, 4) } : {}) }) : null;
   const reveal = (names: readonly string[]) => {
     for (const n of names) known.add(n);
     here.known = [...known];
@@ -129,7 +135,7 @@ export async function runPlayTurn(req: ChatRequest, emit: Emit, { stream, engine
   if (secret) {
     const his = namedHere(secret, [words], []);
     named = his.filter((n) => n.length > 2).map((n) => uciToSan(secret.fen, n) ?? n);
-    reveal([...his, ...namedHere(secret, said.filter((l) => l.who === 'you').map((l) => l.text), said.filter((l) => l.who === 'coach').map((l) => l.text)), ...(x && here.move + here.help > 1 ? x.names : [])]);
+    reveal([...his, ...namedHere(secret, said.filter((l) => l.who === 'you').map((l) => l.text), said.filter((l) => l.who === 'coach').map((l) => l.text)), ...(x && here.move + here.help > 1 ? x.names : []), ...(barred?.why.match(/[a-h][1-8]/g) ?? [])]);
   }
   const nextMove = !hisTurn ? (over ? '' : `${MOVE} It is the bot's turn, and it is thinking. What the player should play depends on its move: say so when they ask.`)
     : here.told ? (x ? toldNote(x, first) : `${MOVE} They may hear it, but the engine does not answer just now: say so when they ask.`)
@@ -145,7 +151,7 @@ export async function runPlayTurn(req: ChatRequest, emit: Emit, { stream, engine
     before ? sinceNote(before, p, moves) : '',
     [game, openingNote(moves), lastMovesNote(p, moves), lines[0] ? `How the player stands, as you would say it: "${standing(fen, him, lines[0].win)}"` : '', board ? roomNote(board) : ''].filter(Boolean).join('\n'),
     over,
-    [nextMove, named.length && secret ? `The player has named ${named.join(', ')}: about that you may talk.` : ''].filter(Boolean).join('\n'),
+    [nextMove, named.length && secret ? `The player has named ${named.join(', ')}: about that you may talk.` : '', barred ? barredNote(barred) : ''].filter(Boolean).join('\n'),
     words,
   ];
   // every move in these facts may be spoken of, also one that was taken back
@@ -170,7 +176,7 @@ export async function runPlayTurn(req: ChatRequest, emit: Emit, { stream, engine
   const read = readerFor(s, bits);
   return turnOf(s, emit, async () => giveReply({
     s, emit, stream,
-    ask: { system: await systemOf(s, PAGES_FOR.play), tools: toolDefsFor('play'), messages: s.messages, maxTokens: ROOM, effort: 'medium', grows: true },
+    ask: { system: await systemOf(s, PAGES_FOR.play), tools: toolDefsFor('play'), messages: s.messages, ...thinks(s), grows: true },
     cap: MORE.test(words) ? SENTENCES_MORE : SENTENCES,
     fallback: () => own,
     reader: () => (secret ? keepsSecret(read(), secret) : read()),

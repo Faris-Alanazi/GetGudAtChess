@@ -47,8 +47,8 @@ describe('a move in words', () => {
     ['Qd8', 'Queen to d8'],
     ['exd5', 'Pawn takes on d5'],
     ['Nxf7+', 'Knight takes on f7, check'],
-    ['O-O', 'Castles short'],
-    ['O-O-O', 'Castles long'],
+    ['O-O', 'Castling short'],
+    ['O-O-O', 'Castling long'],
     ['e8=Q', 'Pawn to e8, becomes a queen'],
     ['Rad1', 'Rook to d1'],
   ])('%s is "%s"', (san, words) => {

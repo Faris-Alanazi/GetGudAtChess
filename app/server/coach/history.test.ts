@@ -12,7 +12,7 @@ import type { TrainerAnswer } from '../../src/trainer/types';
 import { save, setDataDir } from './data';
 import { historyOf, type HistoryData } from './history';
 import { madeUpPlayer } from './madeUp';
-import { newSession, type CoachSessionRecord, type TranscriptLine } from './session';
+import { newSession, sessionRows, type CoachSessionRecord, type TranscriptLine } from './session';
 import { runTool } from './tools';
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
@@ -198,6 +198,14 @@ describe('the tool', () => {
     const out = await runTool({ s, engine: { analyse: async () => [], close: () => {} }, emit: () => {} }, 'get_history', input);
     return { s, out: JSON.parse(out.content) };
   };
+
+  it('the list on the Coach page knows a talk by what he said, and by the coach only where he said nothing', async () => {
+    const opening = said('coach', "Play your game. I'll stay quiet until you give me a reason.");
+    await save('coach_sessions', talk('t-game', Date.now(), [opening, said('owner', 'What is he doing with that move?'), said('coach', 'Threat?')]));
+    await save('coach_sessions', talk('t-silent', Date.now(), [opening]));
+    const rows = new Map((await sessionRows()).map((r) => [r.id, r.firstLine]));
+    expect([rows.get('t-game'), rows.get('t-silent')]).toEqual(['You: What is he doing with that move?', opening.text]);
+  });
 
   it('reads what is saved, and what was said then may be said again', async () => {
     const { s, out } = await call('history-1', { what: 'talks', id: 't-saved-1' });

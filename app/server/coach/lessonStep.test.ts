@@ -159,6 +159,18 @@ describe('steps that do not fit', () => {
     expect(readStep({ do: 'next' }, live, 'ok').ok).toBe(false);
     expect(readStep({ do: 'repeat' }, live, 'again').ok).toBe(true);
   });
+  it('taking a move back is only there in a game that goes on, and it is his decision', () => {
+    const live = { ...sceneAt('why'), live: true };
+    expect(step(readStep({ do: 'takeBack' }, live, 'give me my knight back'))).toEqual({ do: 'takeBack' });
+    expect(step(readStep({ do: 'keep' }, live, 'whatever, play on'))).toEqual({ do: 'keep' });
+    expect(readStep({ do: 'takeBack' }, live, 'oh no')).toMatchObject({ ok: false, soft: true });
+    expect(readStep({ do: 'takeBack' }, sceneAt('why', { talk: [{ who: 'coach', text: 'Do you want to take it back?' }] }), 'yes').ok).toBe(false);
+    expect(step(readStep({ do: 'takeBack' }, { ...sceneAt('why', { talk: [{ who: 'coach', text: 'Do you want to take it back?' }] }), live: true }, 'yes'))).toEqual({ do: 'takeBack' });
+    expect(readStep({ do: 'takeBack' }, sceneAt('why'), 'take it back').ok).toBe(false);
+  });
+  it('a move he names that the board forbids: he hears the reason, not only that it does not work', () => {
+    expect(readStep({ do: 'answer', move: 'Bxf7' }, sceneAt('A.find'), 'bishop takes on f7')).toEqual({ ok: true, ask: 'Their bishop on c4 can\'t get to f7: your knight on d5 is in the way. Try another one.' });
+  });
 });
 
 describe('the few words that go with a step', () => {

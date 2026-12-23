@@ -9,6 +9,8 @@ import type { Chess, Move, PieceSymbol, Square } from 'chess.js';
 import { load, nullMoveFen, seeGain, valueOf } from './board';
 import { lineLength, playLine, survivingPromotion, swap, winOf, type Settled, type Win } from './line';
 import { moveWords, pieceList, quietWords } from './quietWords';
+import { between, say, takenOn } from './say';
+import { stops } from './stops';
 
 export type WhyKind = 'allows_mate' | 'loses_material' | 'missed_mate' | 'missed_win' | 'quiet';
 export type Mechanism =
@@ -51,6 +53,8 @@ export interface MoveWhy {
   how?: WinHow;
   /** Only when nothing was missed: the move and the best move take the same piece, with different pieces. */
   sameCapture?: true;
+  /** The board shows no reason why the better move is better: there is only the engine's word for it. */
+  bare?: true;
   /** One sentence for the move card. */
   summary: string;
   /** The same thing step by step: short sentences, each with its position and its drawing. */
@@ -90,9 +94,6 @@ function balance(fen: string, side: Side): number {
   for (const row of c.board()) for (const p of row) if (p && p.type !== 'k') s += (p.color === side ? 1 : -1) * valueOf(p.type);
   return s;
 }
-
-/** The square the captured piece stood on (a pawn taken in passing stands beside the square the capture lands on). */
-const takenOn = (m: Move): string => (m.flags.includes('e') ? m.to[0] + m.from[1] : m.to);
 
 /**
  * Where the first mover really loses material in a line: the first capture against the mover in a trade that the mover comes
@@ -169,32 +170,6 @@ function outcome(fen: string, ucis: string[]): Outcome {
     }
   }
   return out;
-}
-
-/** The squares strictly between two squares on one line (row, column or diagonal); empty when they are not on one line. */
-function between(a: string, b: string): string[] {
-  const [af, ar] = [a.charCodeAt(0) - 97, Number(a[1]) - 1];
-  const [bf, br] = [b.charCodeAt(0) - 97, Number(b[1]) - 1];
-  const df = Math.sign(bf - af);
-  const dr = Math.sign(br - ar);
-  if (!(af === bf || ar === br || Math.abs(af - bf) === Math.abs(ar - br))) return [];
-  const out: string[] = [];
-  let f = af + df;
-  let r = ar + dr;
-  while (f !== bf || r !== br) {
-    out.push(String.fromCharCode(97 + f) + String(r + 1));
-    f += df;
-    r += dr;
-  }
-  return out;
-}
-
-/** A move in plain words: "bishop takes knight on f3", "knight to c7", "castling short", "pawn to e8 (a new queen)". */
-function say(m: Move, names = true): string {
-  if (m.flags.includes('k')) return 'castling short';
-  if (m.flags.includes('q')) return 'castling long';
-  const base = m.captured ? `${NAME[m.piece]} takes ${NAME[m.captured]} on ${m.to}` : `${NAME[m.piece]} to ${m.to}`;
-  return m.promotion && names ? `${base} (a new ${NAME[m.promotion]})` : base;
 }
 
 /** "your knight", "a rook and a pawn", "two pawns", "your queen for a rook". */
@@ -519,9 +494,11 @@ function explain(i: WhyInput): MoveWhy | null {
   if (!best) return null;
   const both = [arrow(best.from, best.to, 'green'), arrow(his.from, his.to, 'red')];
   if (sameCapture && his.captured) {
-    const same = `Both moves take the ${NAME[his.captured]} on ${takenOn(his)}. The engine rates taking with the ${NAME[best.piece]} from ${best.from} higher than taking with the ${NAME[his.piece]} from ${his.from}.`;
+    const does = reply && stops(best, reply, v, bestMoves?.moves[1]);
+    const better = `taking with the ${NAME[best.piece]} from ${best.from}`;
+    const same = `Both moves take the ${NAME[his.captured]} on ${takenOn(his)}. ${does ? `Better was ${better}: ${does}.` : `The engine rates ${better} higher than taking with the ${NAME[his.piece]} from ${his.from}.`}`;
     return {
-      kind: 'quiet', sameCapture: true, summary: same,
+      kind: 'quiet', sameCapture: true, ...(does ? {} : { bare: true as const }), summary: same,
       steps: [{ where: 'before', text: same, arrows: both, squares: [mark(takenOn(his), 'yellow')] }, ...(reply ? [answerStep(v, reply, played.moves[2])] : [])],
     };
   }
@@ -531,7 +508,8 @@ function explain(i: WhyInput): MoveWhy | null {
     does.better ? `Better was ${say(best)}: ${does.better}.` : `The engine rates ${say(best)} higher than ${say(his)}.`,
     ...(does.played ? [does.played] : []),
   ].join(' ');
-  if (!reply) return { kind: 'quiet', summary: words, steps: [{ where: 'before', text: words, arrows: both, squares: [] }] };
+  const bare = does.better ? {} : { bare: true as const };
+  if (!reply) return { kind: 'quiet', ...bare, summary: words, steps: [{ where: 'before', text: words, arrows: both, squares: [] }] };
   const lead = played.change <= -1
     ? 'Material is lost here either way.'
     : played.change >= 1
@@ -540,6 +518,7 @@ function explain(i: WhyInput): MoveWhy | null {
   const text = `${lead} ${words}`;
   return {
     kind: 'quiet',
+    ...bare,
     summary: text,
     steps: [{ where: 'before', text, arrows: both, squares: [] }, answerStep(v, reply, played.moves[2])],
   };

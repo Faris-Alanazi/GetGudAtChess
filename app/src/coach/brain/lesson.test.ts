@@ -119,7 +119,7 @@ describe('a lesson, step by step', () => {
     const w = words();
     const l = play(begin([M.chance], w), w, { type: 'start' }, { type: 'mind', mind: 'forgot' }, { type: 'hint' }, { type: 'hint' }, { type: 'tried', found: yes(M.chance, 'c1h6') });
     expect(l.runs[0]).toMatchObject({ hint: true, found: 'later' });
-    expect(texts(l).filter((t) => t.startsWith('A hint'))).toEqual(['A hint: the piece on c1 moves.']);
+    expect(texts(l).filter((t) => t.startsWith('A hint'))).toEqual(['A hint: your bishop on c1 moves.']);
   });
 
   it('nearly no time on the clock: he is not asked what he was thinking', () => {

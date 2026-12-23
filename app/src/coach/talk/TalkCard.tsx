@@ -50,7 +50,7 @@ export function TalkCard({ explain, onTurn }: {
         chat={chat}
         place="page"
         title="Ask the coach"
-        hello="About your games, your progress, an opening, anything in chess. Type it, or press the microphone and talk."
+        hello={`About your games, your progress, an opening, anything in chess.${chat.mic ? ' Type it, or press the microphone and talk.' : ''}`}
         placeholder={chat.lines.length ? 'Ask on…' : 'Ask me anything…'}
         chips={chips}
         foot={<Foot />}

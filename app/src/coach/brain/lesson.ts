@@ -88,9 +88,10 @@ export type LessonEvent =
   | { type: 'start' }
   /**
    * What he had in mind: a button, or his own words (`words`; `said`: they stand on the page already). ahead: the move he
-   * would show next. missed: their move that he says he did not see.
+   * would show next. missed: their move that he says he did not see. show: he wants to see the answer right away, so the
+   * question on the board is not asked, and the page shows it (showMe).
    */
-  | { type: 'mind'; mind: Mind; words?: string; said?: true; ahead?: string; missed?: string }
+  | { type: 'mind'; mind: Mind; words?: string; said?: true; ahead?: string; missed?: string; show?: true }
   /** He played a move, and the engine is looking at it. words: he said it. ahead: he named it with his answer to the question before. */
   | { type: 'checking'; uci?: string; by?: 'words' | 'ahead' }
   /** The move he had in mind, checked. Null: it cannot be played there. */
@@ -106,7 +107,9 @@ export type LessonEvent =
   | { type: 'hint' }
   /** He asked for the answer, or used up his tries. */
   | { type: 'showMe'; answer: string | null }
-  | { type: 'next' }
+  /** quiet: he has said something already that belongs to the question that comes, so it is asked after he has heard about that (asked). */
+  | { type: 'next'; quiet?: true }
+  | { type: 'asked' }
   /** "Test me", and his answer to a test: does the move work there? */
   | { type: 'test'; tests: WhatIf[] }
   | { type: 'guess'; yes: boolean; said?: true }
@@ -122,8 +125,8 @@ export type LessonEvent =
   | { type: 'lost' }
   /** "That's not what I meant": back to the question before. more: he says at once what he meant. */
   | { type: 'notThat'; more?: true }
-  /** He does not want to say what he had in mind. */
-  | { type: 'on' }
+  /** He does not want to say what he had in mind. show: he wants to see the answer. */
+  | { type: 'on'; show?: true }
   /** Not this one: the next moment. */
   | { type: 'skip' }
   /** In a game that is stopped, he asks for the better move: he is to look for it himself first, the second time he hears it. */
@@ -222,11 +225,12 @@ function open(l: Lesson, i: number, w: LessonWords): Lesson {
   return { ...asks(scene, w.talk.askMind(itOf(m))), stage: 'mind' };
 }
 
-/** The question he answers on the board; a slip that only shows many moves later is explained at once. */
-function ask(l: Lesson, w: LessonWords): Lesson {
+/** The question he answers on the board; a slip that only shows many moves later is explained at once. `show`: he wants to see the answer, so it is not asked. */
+function ask(l: Lesson, w: LessonWords, show?: boolean): Lesson {
   const m = momentNow(l)!;
   const at = { ...l, demo: null, busy: false };
   if (!m.ask) return why(said(at, coach(w.talk.tooDeep())), w);
+  if (show) return { ...at, stage: 'find', silent: true };
   // he has just said what they play: asking him would be asking twice
   const missed = m.ask !== 'move' && at.runs[at.i].missed;
   if (missed && can(askBoard(m), missed)) return { ...at, stage: 'find', silent: true, ahead: missed };
@@ -278,37 +282,39 @@ function tookWith(m: LessonMoment): string | null {
 
 function onMind(l: Lesson, e: Extract<LessonEvent, { type: 'mind' }>, w: LessonWords): Lesson {
   const m = momentNow(l)!;
-  const { mind, words, missed } = e;
+  const { mind, words, missed, show } = e;
   const at = run(e.said ? l : said(l, you(MIND_SAYS[mind])), { mind, ...(words ? { words: words.slice(0, WORDS) } : {}), ...(missed ? { missed } : {}) });
   const { talk } = w;
   if (mind === 'win') {
     const plan = planBoard(m);
     // he has named his next move: it goes on the board at once
-    if (plan && e.ahead && can(plan, e.ahead)) return { ...at, stage: 'show', ahead: e.ahead };
+    if (plan && !show && e.ahead && can(plan, e.ahead)) return { ...at, stage: 'show', ahead: e.ahead };
     // he wanted to win something, and his move did: there is no next move to show
     const took = tookWith(m);
-    if (took) return ask(said(at, coach(talk.tookIt(took, m.kind === 'unsafe' || m.kind === 'threat'))), w);
+    if (took) return ask(said(at, coach(talk.tookIt(took, m.kind === 'unsafe' || m.kind === 'threat'))), w, show);
+    if (show) return ask(at, w, show);
     if (plan) return { ...asks(at, talk.showPlan()), stage: 'show' };
     return ask(said(at, coach('Your move gave check, so they have to answer it first.')), w);
   }
   if (mind === 'fear') {
     const before = fearBoard(m);
+    if (show) return ask(at, w, show);
     if (before && e.ahead && can(before, e.ahead)) return { ...at, stage: 'show', ahead: e.ahead };
     if (before) return { ...asks(at, talk.showFear()), stage: 'show' };
     return ask(said(at, coach('You were in check, so there was a reason.')), w);
   }
-  if (mind === 'unseen') return ask(run(said(at, coach(talk.saidUnseen())), { thinking: 'not_seen' }), w);
-  if (mind === 'plan') return ask(said(at, coach(talk.saidPlan())), w);
+  if (mind === 'unseen') return ask(run(said(at, coach(talk.saidUnseen())), { thinking: 'not_seen' }), w, show);
+  if (mind === 'plan') return ask(said(at, coach(talk.saidPlan())), w, show);
   if (mind === 'safe') {
     const wrong = m.kind === 'unsafe' || m.kind === 'threat';
-    return ask(run(said(at, coach(talk.saidSafe(m.kind))), wrong ? { thinking: 'not_checked' } : {}), w);
+    return ask(run(said(at, coach(talk.saidSafe(m.kind))), wrong ? { thinking: 'not_checked' } : {}), w, show);
   }
   if (mind === 'fast') {
     const how = hasteOf(m);
-    return ask(run(said(at, coach(talk.saidFast(m))), how === 'rushed' ? { thinking: 'rushed' } : how === 'clock' ? { thinking: 'clock' } : {}), w);
+    return ask(run(said(at, coach(talk.saidFast(m))), how === 'rushed' ? { thinking: 'rushed' } : how === 'clock' ? { thinking: 'clock' } : {}), w, show);
   }
-  if (mind === 'none') return ask(run(said(at, coach(talk.saidNone())), { thinking: 'no_plan' }), w);
-  return ask(said(at, coach(talk.saidForgot())), w);
+  if (mind === 'none') return ask(run(said(at, coach(talk.saidNone())), { thinking: 'no_plan' }), w, show);
+  return ask(said(at, coach(talk.saidForgot())), w, show);
 }
 
 function hintOf(l: Lesson, w: LessonWords): Lesson {
@@ -451,7 +457,7 @@ function stepOf(l: Lesson, e: LessonEvent, w: LessonWords): Lesson {
       if (l.stage !== 'show') return l;
       if (!e.verdict) return { ...said(l, coach(w.talk.cantPlay())), busy: false };
       const v = e.verdict;
-      const at = run(said({ ...l, busy: false }, ...(l.spoken ? [] : [you(writeMove(v.start, v.uci))]), coach(v.say)), { thinking: v.thinking });
+      const at = run(said({ ...l, busy: false }, ...(l.spoken ? [] : [you(writeMove(v.start, v.uci))]), coach(v.say)), v.thinking ? { thinking: v.thinking } : {});
       return { ...at, demo: { start: v.start, uci: v.uci, good: v.thinking === 'hope' || v.thinking === 'late', ...(v.reply ? { reply: v.reply } : {}) } };
     }
     case 'notSure': return l.stage === 'show' ? ask(said(l, ...(e.said ? [] : [you('I\'m not sure')]), coach(w.talk.notSure())), w) : l;
@@ -466,7 +472,7 @@ function stepOf(l: Lesson, e: LessonEvent, w: LessonWords): Lesson {
       return why(run(said(l, coach(joined(lead, e.answer && `${writeMove(askBoard(m), e.answer)}.`))), { found: 'shown' }), w);
     }
     case 'next': {
-      if (l.stage === 'show' && l.demo) return ask(l, w);
+      if (l.stage === 'show' && l.demo) return ask(l, w, e.quiet);
       if (l.stage === 'test' && l.test?.said !== undefined) {
         const { list, k, right } = l.test;
         if (k + 1 < list.length) return testAt(l, list, k + 1, right, w);
@@ -474,6 +480,8 @@ function stepOf(l: Lesson, e: LessonEvent, w: LessonWords): Lesson {
       }
       return l.stage === 'why' ? onward(l, w) : l;
     }
+    // the coach has asked something back ("The pawn, yes. Where does it go?"), or the engine is looking at his move: that comes first
+    case 'asked': return l.stage === 'find' && !l.busy && !l.maybe ? askNow(l, w) : l;
     case 'test': return l.stage === 'why' && e.tests.length ? testAt(l, e.tests, 0, 0, w) : l;
     case 'guess': return onGuess(l, e.yes, w, e.said);
     case 'more': {
@@ -503,7 +511,7 @@ function stepOf(l: Lesson, e: LessonEvent, w: LessonWords): Lesson {
       const back: Lesson = { ...l.was, says: l.says, last: l.last };
       return said(back, coach(joined(w.talk.takenBack(), !e.more && questionAgain(back, w))));
     }
-    case 'on': return l.stage === 'mind' ? ask(said(l, coach(w.talk.goOn())), w) : l;
+    case 'on': return l.stage === 'mind' ? ask(said(l, coach(w.talk.goOn())), w, e.show) : l;
     case 'skip':
       if (l.stage === 'test' && l.test?.said === undefined) return backToWhy(l);
       return l.stage === 'hello' || l.stage === 'end' ? l : onward(l, w);

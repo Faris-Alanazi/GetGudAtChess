@@ -30,6 +30,9 @@ const JOINED: [RegExp, string][] = [
   [/\b(idea|clue|thanks|sorry|hey|okay|ok|sure|right|know|dunno|cheers|yes|no|nope|yeah) mate(?=\s*$)/g, '$1'],
 ];
 
+/** Where something stands, or goes, told by its neighbour: "next to the bishop", "in front of my rook". That piece is only the place. */
+const BESIDE = /\b(?:right |just |directly |close )?(?:next to|beside|besides|near|close to|in ?front of|behind) (?:my |the |his |her |their |your |that |this )?(pawn|pond|knight|night|horse|bishop|rook|rock|tower|queen|king)\b/g;
+
 /** Small letters, straight quotes; the signs stay for the moment. A big B in a written move is the bishop, never the b-pawn (it stays marked). */
 const low = (s: string): string => s.replace(/(^|[\s(.,;:"'])B(?=(x|[a-h1-8]x?)?[a-h][1-8]\b)/g, '$1ḃ').toLowerCase().replace(/\bquestion ?mark\b/g, '?').replace(/[’‘´`]/g, '\'').replace(/[“”]/g, '"').replace(/…/g, '...').replace(/×/g, 'x');
 
@@ -42,7 +45,7 @@ function wordsOf(s: string): string[] {
     .replace(/(\w)'(\w)/g, '$1$2').replace(/[^\p{L}\p{N}\s=+#-]+/gu, ' ');
   // "e 4", "e-4", "e four": one square. "a four move plan" is none, so "a" needs a sign that a square comes
   t = t.replace(/(?<![\w-])([a-h])[\s-]+([1-8])(?![\w])/g, '$1$2');
-  t = t.replace(/\b(pawn|pond|porn|prawn) (that is |which is |right )?(in ?front|before) of (my|the|his|her) (queen|king)\b/g, '$5spawn').replace(/\b(right )?next to (my|the|his|her) king\b/g, 'besideking');
+  t = t.replace(/\b(pawn|pond|porn|prawn) (that is |which is |right )?(in ?front|before) of (my|the|his|her) (queen|king)\b/g, '$5spawn').replace(BESIDE, (_m, piece: string) => `beside${HEARD[piece] ?? piece}`);
   const raw = t.split(/[\s]+/).filter(Boolean).map((w, i, all) => (w === 'night' && /^(last|that|this|tonight|all|good|late)$/.test(all[i - 1] ?? '') && all[i - 1] !== 'that' && all[i - 1] !== 'this' ? w : HEARD[w] ?? w));
   const out: string[] = [];
   for (let i = 0; i < raw.length; i++) {
@@ -90,7 +93,7 @@ export function clausesOf(text: string): Clause[] {
 /** All of it as plain words with one space between them: for looking up whole sayings. */
 export const plain = (text: string): string => wordsOf(low(text).replace(/[,;:!?\n()".]+/g, ' ')).join(' ');
 
-const QUESTION = /^(so |and |but |or |ok |okay |wait |well |hmm |um |uh |then |sorry |coach |hey )*(why|whats|hows|whos|whose|wheres|which|who (is|was|did|does|has|had|wins?|won)|(what|how|where|when) (is|are|was|were|do|does|did|if|about|would|should|could|can|will|else|happens|happened|now|next|move|piece|many|much|long|often|strong|good|bad|come|on earth|the (hell|heck))|(can|cant|could|couldnt|should|shouldnt|would|wouldnt|is|isnt|are|arent|do|does|doesnt|did|am|was|wasnt|were|will|wont|didnt|dont) (i|you|he|she|it|they|we|this|that|the|there|my|his|her|a|an|black|white|bishop|queen|knight|rook|pawn|king|[a-h][1-8]))\b/;
+const QUESTION = /^(so |and |but |or |ok |okay |wait |well |hmm |um |uh |then |sorry |coach |hey )*(why|whats|hows|whos|whose|wheres|which|who (is|was|did|does|has|had|wins?|won)|(what|how|where|when) (am|is|are|was|were|do|does|did|if|about|would|should|could|can|will|else|happens|happened|now|next|move|piece|many|much|long|often|strong|good|bad|come|on earth|the (hell|heck))|(can|cant|could|couldnt|should|shouldnt|would|wouldnt|is|isnt|are|arent|do|does|doesnt|did|am|was|wasnt|were|will|wont|didnt|dont) (i|you|he|she|it|they|we|this|that|the|there|my|his|her|a|an|black|white|bishop|queen|knight|rook|pawn|king|[a-h][1-8]))\b/;
 /** It begins like a question: "why…", "can he…", "is it…". Not "what I didn't see is…". */
 export const opensAsking = (words: string): boolean => QUESTION.test(words) || /^(so |and |but |well |hmm )*(why|what|how|who|where|when|huh)$/.test(words);
 /** He asks something: a question mark at the end, or it begins like a question. */

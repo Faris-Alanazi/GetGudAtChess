@@ -46,6 +46,36 @@ describe('"I was worried about this move"', () => {
     expect(v).toMatchObject({ thinking: 'half_stopped' });
     expect(v.say).toBe('You were right to worry: Qxh8+ would have won a rook. But ...Ba6+ only put it off.');
   });
+  it('a piece that is only traded a little later was not lost: his move did stop it', async () => {
+    // the queen goes to d6 and guards the bishop on b4; the knights are traded on c6, and later the pawn there falls
+    const m = moment({
+      fen: 'r2qk2r/pp3pp1/2n1pn1p/4N1B1/Qb1pP1P1/3P3P/PP2KP2/R4B1R b kq - 1 15', uci: 'd8d6', best: ['h6g5', 'e5c6', 'b7c6', 'a4b4'],
+      refutation: ['g5f6', 'g7f6', 'e5c6', 'b7c6', 'a1c1', 'e8g8', 'c1c6', 'd6b8'], before: 68, after: 48,
+    }, { kind: 'unsafe' });
+    const look = engine([step(fearBoard(m)!, 'e5c6'), ['b7c6', 'a4b4', 'a8b8'], -300], [step(m.fenAfter, 'e5c6'), ['b7c6', 'g5f6', 'g7f6'], -10]);
+    const v = (await judgeFear(m, 'e5c6', look))!;
+    expect(v.say).toBe('You were right to worry: Nxc6 would have won a bishop. And ...Qd6 did stop it. The trouble is what else it let them do.');
+  });
+  it('the feared take can still be played, but it is a trade now: the score is down for another reason', async () => {
+    const m = moment({ fen: 'rnbqkb1r/pppp1ppp/5n2/4p3/4PP2/2N5/PPPP2PP/R1BQKBNR b KQkq - 0 3', uci: 'b8c6', refutation: ['f4e5', 'c6e5', 'd2d4', 'e5g6'], best: ['d7d5', 'f4e5'], before: 52, after: 38 }, { kind: 'better' });
+    const look = engine([step(fearBoard(m)!, 'f4e5'), ['f6g8', 'g1f3'], -150], [step(m.fenAfter, 'f4e5'), ['c6e5', 'd2d4', 'e5g6'], -120]);
+    const v = (await judgeFear(m, 'f4e5', look))!;
+    expect(v.say).toBe('You were right to worry: fxe5 would have won a pawn. And ...Nc6 did stop it. But you had something better.');
+  });
+  it('where the board does not show what his move did about it, the coach says only that the worry was right', async () => {
+    // the pawn takes one knight, and the rook in the corner still falls to the other one: two knights for a rook
+    const m = moment({ fen: 'r2qk2r/ppp3p1/3pp2p/4p3/4P1n1/2NPPN1P/PPn1Q1P1/R4RK1 w kq - 0 15', uci: 'h3g4', refutation: ['c2a1', 'f1a1', 'd8d7'], best: ['e2c2', 'g4f6'], before: 95, after: 70 }, { kind: 'chance' });
+    const look = engine([step(fearBoard(m)!, 'c2a1'), ['h3g4', 'a1c2', 'e2c2'], 150], [step(m.fenAfter, 'c2a1'), ['f1a1', 'd8d7'], 230]);
+    const v = (await judgeFear(m, 'c2a1', look))!;
+    expect(v.say).toBe('You were right to worry: ...Nxa1 would have hurt you. But you had something better.');
+    expect(v.thinking).toBeUndefined();
+  });
+  it('the feared move wins a pawn and little more: the worry was small, and nobody says that nothing is lost', async () => {
+    const m = moment({ fen: '4k3/8/8/3b4/8/8/P4N2/4K3 w - - 0 1', uci: 'e1e2', refutation: ['d5a2', 'f2d3'], best: ['a2a4', 'd5b3'], before: 60, after: 45 }, { kind: 'better' });
+    const v = (await judgeFear(m, 'd5a2', engine([step(fearBoard(m)!, 'd5a2'), ['e1d2', 'a2f7'], 50])))!;
+    expect(v.say).toBe('...Bxa2 would have won a pawn, but that was a small worry: you answer Kd2. There was something bigger on the board.');
+    expect(v.thinking).toBeUndefined();
+  });
   it('no threat at all: says what he answers, and what the worry cost', async () => {
     const m = moment(SLIPS.intoTake);
     const start = fearBoard(m)!;

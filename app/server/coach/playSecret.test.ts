@@ -104,6 +104,19 @@ describe('the tools on this board', () => {
     expect(out.lost).toBeGreaterThan(0);
     expect(text).not.toMatch(/Nxd4/);
   });
+  it('"why not castle?": their answer to a move he has named may be told, and the move to find still not', async () => {
+    const known = new Set(['e1g1', 'e1', 'g1']);
+    const x = secret({ known, reveal: (names) => names.forEach((n) => known.add(n)) });
+    const why = 'After castling, their knight on d4 takes your knight.';
+    expect(givesAway(why, x)).not.toBeNull();
+    await call('evaluate_move', { move: 'O-O' }, x);
+    expect(givesAway(why, x)).toBeNull();
+    for (const s of ['So take on d4 first.', 'Nxd4 is better.']) expect(givesAway(s, x), s).not.toBeNull();
+    // a move that only the coach has looked at opens nothing
+    const other = new Set<string>(), y = secret({ known: other, reveal: (names) => names.forEach((n) => other.add(n)) });
+    await call('evaluate_move', { move: 'O-O' }, y);
+    expect(other.size).toBe(0);
+  });
   it('threats: theirs, and his pieces in danger; his own chances are left out', async () => {
     const { out, text } = await call('list_threats', {});
     expect(Object.keys(out)).toContain('black_threatens_next');

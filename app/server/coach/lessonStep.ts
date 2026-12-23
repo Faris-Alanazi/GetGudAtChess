@@ -3,7 +3,7 @@
 // the coach may not answer for him.
 import type { PieceSymbol } from 'chess.js';
 import { load } from '../../src/core/board';
-import { readMove, type MoveBoard } from '../../src/coach/brain/hear/moves';
+import { cannotPlay, readMove, type MoveBoard } from '../../src/coach/brain/hear/moves';
 import { plain } from '../../src/coach/brain/hear/words';
 import { sceneWords } from '../../src/coach/brain/lesson';
 import { NAME } from '../../src/coach/brain/scene';
@@ -15,7 +15,7 @@ import { boardFor, replyBoard, stepsFor, type Do, type Scene } from './lessonFac
 import { guard, heardSoFar, repeats, thingsHeard, type Heard } from './lessonGuard';
 import { plainLine } from './said';
 
-const DOES: readonly Do[] = ['answer', 'which', 'hint', 'show', 'skip', 'next', 'test', 'more', 'repeat', 'wait', 'back', 'style'];
+const DOES: readonly Do[] = ['answer', 'which', 'hint', 'show', 'skip', 'next', 'test', 'more', 'repeat', 'wait', 'back', 'style', 'takeBack', 'keep'];
 const MINDS: readonly LessonMind[] = ['win', 'fear', 'safe', 'fast', 'none', 'forgot', 'unseen', 'plan'];
 
 export const LESSON_STEP: ToolDef = {
@@ -26,11 +26,11 @@ export const LESSON_STEP: ToolDef = {
     properties: {
       do: {
         type: 'string', enum: [...DOES],
-        description: 'answer: their answer to the open question. which: they named a move, but their words fit more than one; the app asks which. hint, show: they ask for a hint, or to be told or shown the answer. skip: they leave this question. next: they go on. test: "test me". more: another position like this one. repeat: say it again. wait: they want time to think. back: what you understood before was not what they meant. style: talk to them in another way.',
+        description: 'answer: their answer to the open question. which: they named a move, but their words fit more than one; the app asks which. hint, show: they ask for a hint, or to be told or shown the answer. skip: they leave this question. next: they go on. test: "test me". more: another position like this one. repeat: say it again. wait: they want time to think. back: what you understood before was not what they meant. style: talk to them in another way. takeBack, keep: only in a game that is still going on: they want their move back, or they stay with it and play on.',
       },
       mind: {
         type: 'string', enum: [...MINDS],
-        description: 'For "What did you have in mind?". win: they wanted to take, attack or win something. fear: they were worried about something. safe: they thought nothing could happen. fast: they played fast, or without thinking. none: no plan. forgot: they do not remember. unseen: they did not see something. plan: a quiet plan, such as castling or bringing a piece out.',
+        description: 'For "What did you have in mind?". win: they wanted to take, attack or win something. fear: they were worried about something the opponent could do. safe: they thought nothing could happen. fast: they played fast, or without thinking. none: no plan. forgot: they do not remember. unseen: they did not see something, or they say that they only looked at one thing and at nothing else. plan: a quiet plan, such as castling or bringing a piece out.',
       },
       move: { type: 'string', description: 'The move they named, written as in the list. With mind: only when they named their next move (win, plan) or the move they were worried about (fear).' },
       reply: { type: 'string', description: 'With mind: the opponent\'s answer they say they did not see, written as in the list.' },
@@ -123,6 +123,14 @@ function sayOf(raw: unknown, x: Scene, words: string, named: readonly string[]):
   return { say: notationToWords(text) };
 }
 
+/** His move goes back, or stays, only when he says so: "oh no" alone is neither. */
+const WANTS: Record<'takeBack' | 'keep', RegExp> = {
+  takeBack: /\b(back|undo|undone|redo|retry|revert|again|another|other|others|different|differently|else|give me|let me|change|replay)\b/,
+  keep: /\b(keep|keeps|kept|stay|stays|staying|stand|stands|leave|play on|go on|go ahead|continue|carry on|anyway|anyways|stick|live with|next|still|whatever|fine|ok|okay)\b/,
+};
+const wantsThat = (d: 'takeBack' | 'keep', x: Scene, words: string): boolean =>
+  WANTS[d].test(plain(words)) || (AGREES.test(plain(words)) && (d === 'keep' ? /\bkeep\b/i : /\bback\b/i).test(lastOf(x, 'coach')));
+
 const written = (raw: unknown): string => (typeof raw === 'string' ? raw.trim().replace(/^(\d+\.)?\s*(\.\.\.|…)\s*/, '').replace(/\s*\(.*$/, '').replace(/[!?]+$/, '') : '');
 
 function ask(x: Scene, words: string): StepRead {
@@ -162,6 +170,9 @@ function answer(raw: Record<string, unknown>, x: Scene, words: string, insists: 
   if (!written(raw.move)) return no('An answer here needs "move", written as in the list. If they named none, use another step or say one short sentence.');
   const p = playMove(b.fen, written(raw.move));
   const mine = (b.fen.split(' ')[1] === 'w' ? 'white' : 'black') === m.color;
+  // it is in his words, and the board forbids it: he hears why
+  const barred = !p && !insists ? cannotPlay(words, b) : null;
+  if (barred) return { ok: true, ask: `${barred.why} Try another one.` };
   if (!p) return no(`${written(raw.move)} cannot be played on this board: it is ${mine ? 'the player\'s own' : 'the opponent\'s'} turn there. If the player named a move that is not possible, say so in one short sentence and name only what they named.`);
   if (open === 'find' && turn.tries?.includes(p.uci)) return no(`They have tried ${p.san} already. Tell them so in one short sentence.`);
   const d = insists ? null : doubt(p, b, x, words);
@@ -193,6 +204,9 @@ export function readStep(input: unknown, x: Scene, words: string, insists = fals
   if (d === 'style') return isStyle(raw.style) ? { ok: true, step: { do: 'style', style: raw.style }, ...sayOf(raw.say, x, words, []) } : no('"style" has to be gentle, straight or roast.');
   if (d === 'show' && x.open !== null && !insists && !wantsIt(x, words)) {
     return no(`They did not ask for the answer.${x.open === 'find' ? ' When they only say that they do not know, use hint, or ask whether you should show it.' : ''}`, true);
+  }
+  if ((d === 'takeBack' || d === 'keep') && !insists && !wantsThat(d, x, words)) {
+    return no(`They did not say that they want to ${d === 'keep' ? 'keep the move' : 'take the move back'}. That is theirs to decide: answer what they said.`, true);
   }
   return { ok: true, step: { do: d }, ...sayOf(raw.say, x, words, []) };
 }

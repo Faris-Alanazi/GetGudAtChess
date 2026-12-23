@@ -279,9 +279,10 @@ const LINE_RE = /\b(?:takes?|took|taking|recaptures?|captures?|goes|moves|plays?
 
 /**
  * "Your knight on e5": is one there, and is it his? The board he sees decides, then the rest of the game and the facts. In a line
- * that is told ("if your knight takes back, they take your knight on e5") a piece may also stand where it comes to.
+ * that is told ("if your knight takes back, they take your knight on e5") a piece may also stand where it comes to, and so may
+ * one that a move of the facts brings there: "play rook to e1", and then "the rook on e1 backs it up".
  */
-function placed(m: Placed, sentence: string, ctx: CheckContext): 'yes' | 'not his' | 'no' {
+function placed(m: Placed, sentence: string, ctx: CheckContext, spoken: Set<string>): 'yes' | 'not his' | 'no' {
   const { positions, knownPositions, himIn } = ctx;
   const there = (fens: string[]) => fens.flatMap((f) => {
     if (!validFen(f)) return [];
@@ -291,9 +292,10 @@ function placed(m: Placed, sentence: string, ctx: CheckContext): 'yes' | 'not hi
   });
   const seen = there(positions), found = seen.length ? seen : there(knownPositions);
   if (found.some(Boolean)) return 'yes';
-  if (LINE_RE.test(sentence.slice(0, m.index))) {
+  const told = LINE_RE.test(sentence.slice(0, m.index));
+  if (told || (!found.length && spoken.has(`${m.role}:${m.square}`))) {
     const to: Going = { role: m.role, to: m.square, capture: false }, turns = turnsOf(positions, m.owner, himIn);
-    if (now(to, turns) || asAnswer(to, turns)) return 'yes';
+    if (now(to, turns) || (told && asAnswer(to, turns))) return 'yes';
   }
   return found.length ? 'not his' : 'no';
 }
@@ -302,6 +304,11 @@ function placed(m: Placed, sentence: string, ctx: CheckContext): 'yes' | 'not hi
 
 const CLAIM_RE = /\b(attack(?:s|ed|ing)?|hit(?:s|ting)?|fork(?:s|ed|ing)?|threaten(?:s|ed|ing)?|target(?:s|ed|ing)?|protect(?:s|ed|ing)?|defend(?:s|ed|ing)?|guard(?:s|ed|ing)?)\b/gi;
 const CLAUSE_END_RE = /[;:]|,\s+(?:so|but|because|which|and then|then|while|when|after|once)\b|\.\s/i;
+/** Another piece or another square between the one that was named and the verb: that one attacks, and nobody can read which. */
+const BETWEEN_RE = /\b(?:king|queen|rook|bishop|knight|pawn|piece)s?\b|\b[a-h][1-8]\b/i;
+/** From such a word on something else is told, and what it names is not what is attacked. */
+const ELSE = '(?:is|are|was|were|has|have|had|wins?|won|winning|takes?|took|taking|captures?|captured|goes|went|moves?|moved|stays?|stands?|stood|keeps?|kept|leaves?|left|drops?|falls?|gets?|got|picks?|collects?)';
+const ELSE_RE = new RegExp(`\\b${ELSE}\\b`, 'i'), ELSE_NEXT_RE = new RegExp(`^\\s+${ELSE}\\b`, 'i');
 const NOT_RE = /\b(?:not|no longer|never|cannot|can't|doesn't|didn't|isn't|wasn't|nothing|nobody|none|no piece|stopped|without)\b/i;
 
 type Placed = Extract<Mention, { kind: 'placement' }>;
@@ -370,9 +377,14 @@ export function falseClaim(sentence: string, fens: string[]): string | null {
     const after = named.filter((m) => m.index >= end && m.index < tailEnd);
     const passive = /^\s+by\b/i.test(sentence.slice(end, end + 5));
     const attacker = passive ? after[0] : before[before.length - 1];
-    const targets = (passive ? before.slice(-1) : after).filter((t): t is Placed => t.kind === 'placement');
+    const hit = passive ? before.slice(-1) : after.slice(0, after.findIndex((t, i) => {
+      const from = i ? after[i - 1].index + after[i - 1].text.length : end;
+      return ELSE_RE.test(sentence.slice(from, t.index)) || ELSE_NEXT_RE.test(sentence.slice(t.index + t.text.length));
+    }) >>> 0);
+    const targets = hit.filter((t): t is Placed => t.kind === 'placement');
     if (!attacker || !targets.length) continue;
-    if (!passive && at - (attacker.index + attacker.text.length) > 40) continue;
+    const between = sentence.slice(attacker.index + attacker.text.length, at);
+    if (!passive && (between.length > 40 || BETWEEN_RE.test(between))) continue;
     if (!claimHolds(attacker, targets, protect, fens)) {
       const who = attacker.kind === 'placement' ? `the ${attacker.role} on ${attacker.square}` : `"${attacker.text}"`;
       const what = targets.map((t) => `the ${t.role} on ${t.square}`).join(' and ');
@@ -393,7 +405,8 @@ export function checkSentence(sentence: string, ctx: CheckContext): CheckResult 
   const mentions = findMentions(sentence);
   if (!mentions.length) return { ok: true };
   const fens = withFlips(ctx.positions);
-  let spokenKeys: Set<string> | null = null;
+  let keys: Set<string> | null = null;
+  const spokenKeys = () => (keys ??= spokenKeysOf(ctx.allowedSans));
   for (const m of mentions) {
     if (m.kind === 'san') {
       const s = normSan(m.text);
@@ -414,14 +427,13 @@ export function checkSentence(sentence: string, ctx: CheckContext): CheckResult 
       if (m.owner && wrongSide(m, ctx.positions, ctx.himIn)) {
         return { ok: false, reason: `"${m.text}" is a move of ${WHO[OTHER[m.owner]]}, not of ${WHO[m.owner]}.`, mention: m.text };
       }
-      spokenKeys ??= spokenKeysOf(ctx.allowedSans);
       const key = m.role ? (m.capture ? `x${m.role}:${m.to}` : `${m.role}:${m.to}`) : `x:${m.to}`;
-      if (spokenKeys.has(key) || (m.role && !m.capture && spokenKeys.has(`x${m.role}:${m.to}`))) continue;
+      if (spokenKeys().has(key) || (m.role && !m.capture && spokenKeys().has(`x${m.role}:${m.to}`))) continue;
       if (spokenLegalSomewhere(m, fens)) continue;
       return { ok: false, reason: `"${m.text}" is not a legal move on the board being shown and is not in the facts.`, mention: m.text };
     }
     if (m.kind === 'placement') {
-      const is = placed(m, sentence, ctx);
+      const is = placed(m, sentence, ctx, spokenKeys());
       if (is === 'yes') continue;
       if (is === 'not his' && m.owner) {
         const [so, not] = m.owner === 'w' || m.owner === 'b' ? [WHO[OTHER[m.owner]], WHO[m.owner]] : [`${WHO[OTHER[m.owner]]}'s`, `${WHO[m.owner]}'s`];
@@ -438,6 +450,16 @@ export function checkSentence(sentence: string, ctx: CheckContext): CheckResult 
 
 /** What stands after "12." when that is the number of a move: "Nf3", "exd5+", "O-O", "...Nf6". */
 const MOVE_NEXT_RE = /^(?:\.|…|(?:[O0]-[O0](?:-[O0])?|[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=[QRBN])?)[+#]?[!?]*[.,;:)]?$)/;
+
+/** One of the player's questions by its name stands before what is said about it: "Threat? Their bishop looks at f2." is one thing. */
+const TITLE_RE = /^["'“‘(]?(?:threat|chance|better|safe)\?["'”’)]?$/i;
+/** Little pictures are not read aloud, and nobody asked for them. */
+const PICTURE_RE = /\s*(?:[\p{Extended_Pictographic}\p{Regional_Indicator}][\uFE0F\u200D\p{Emoji_Modifier}]*)+\s*/gu;
+/** A sentence as it is shown: on one line, without little pictures. Empty when there is no word in it. */
+function tidy(s: string): string {
+  const t = s.replace(PICTURE_RE, (m, at: number) => (/[.!?,…]/.test(s[at + m.length] ?? '') ? '' : ' ')).replace(/\s+/g, ' ').trim();
+  return /[\p{L}\p{N}]/u.test(t) ? t : '';
+}
 
 /** Splits streamed text into finished sentences; the rest stays in the buffer. */
 export function takeSentences(buffer: string, final: boolean): { sentences: string[]; rest: string } {
@@ -462,13 +484,15 @@ export function takeSentences(buffer: string, final: boolean): { sentences: stri
       if (!next || !/^["'“‘(]?[A-Z]/.test(next[1]) || MOVE_NEXT_RE.test(next[1])) continue;
     }
     if (/\b(e\.g|i\.e|vs|etc)\.$/i.test(piece.trimEnd())) continue;
-    const s = piece.trim();
+    if (TITLE_RE.test(piece.trim())) continue;
+    const s = tidy(piece);
     if (s) sentences.push(s);
     start = end;
   }
   rest = buffer.slice(start);
   if (final && rest.trim()) {
-    sentences.push(rest.trim());
+    const s = tidy(rest);
+    if (s) sentences.push(s);
     rest = '';
   }
   return { sentences, rest };

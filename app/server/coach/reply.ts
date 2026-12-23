@@ -17,6 +17,13 @@ export const LOST_LINE = 'I lost my thread there. Please ask me that once more.'
 const MAX_ROUNDS = 10;
 const MAX_REPHRASE = 2;
 
+/** Nearly the same words once more. After a stop the coach tends to begin again with what he has heard already. */
+function sameWords(a: string, b: string): boolean {
+  const [x, y] = [a, b].map((t) => new Set(t.toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').split(' ').filter((w) => w.length > 2)));
+  const [few, many] = x.size <= y.size ? [x, y] : [y, x];
+  return few.size > 2 && [...few].filter((w) => many.has(w)).length / few.size >= 0.8;
+}
+
 export interface Turn {
   s: CoachSessionRecord;
   emit: Emit;
@@ -27,6 +34,8 @@ export interface Turn {
   cap: number;
   /** Said when nothing it tried to say was right; left out: the line that asks him for other words. */
   fallback?: () => string | undefined;
+  /** He has asked nothing: when the coach has nothing right to say, nothing is said. */
+  unasked?: true;
   reader: () => Reader;
   run: (name: string, input: unknown, emit: Emit) => Promise<ToolOutcome>;
 }
@@ -35,6 +44,8 @@ export async function giveReply(t: Turn): Promise<void> {
   const { s, ask: { messages } } = t;
   const his = messages.length - 1;
   let shown = 0;
+  /** What he has heard of this reply. */
+  const heard: string[] = [];
   /** Something came on the page without words: a question, a line, a position. */
   let acted = false;
   let stops = 0;
@@ -48,6 +59,7 @@ export async function giveReply(t: Turn): Promise<void> {
     const line = addLine(s, { role: 'coach', text, ...r.at, ...(draw ? { draw } : {}) });
     emit({ type: 'sentence', id: line.id, text, ...r.at, ...(draw ? { draw } : {}) });
     shown++;
+    heard.push(text);
   };
 
   for (let round = 0; round < MAX_ROUNDS; round++) {
@@ -63,6 +75,7 @@ export async function giveReply(t: Turn): Promise<void> {
           s.droppedSentences = (s.droppedSentences ?? 0) + 1;   // never read, shown or spoken
           continue;
         }
+        if (stops && heard.some((y) => sameWords(y, notationToWords(x)))) continue;   // he has heard that before the stop
         const r = reader.read(x);
         // read as written; shown and spoken in words
         if (r.ok) say(notationToWords(x), reader, reader.draw(x));
@@ -83,7 +96,7 @@ export async function giveReply(t: Turn): Promise<void> {
     if (reply.stop_reason === 'refusal') {
       await report(s, emit, { kind: 'refusal', attempted: '(the model declined)', reason: 'The model declined to answer.' });
       messages.length = his;   // a talk that still holds what was declined is declined again
-      if (!shown) say(DECLINED_LINE, reader);
+      if (!shown && !t.unasked) say(DECLINED_LINE, reader);
       return;
     }
 
@@ -91,7 +104,7 @@ export async function giveReply(t: Turn): Promise<void> {
     if (kept) messages.push({ role: 'assistant', content: kept });
     const calls = (kept ?? []).filter((b) => b.type === 'tool_use');
     const note = w
-      ? `[App check] Your sentence "${w.sentence}" was stopped and not shown: ${w.reason} Everything you wrote after it was not shown either. Rephrase that point using only facts from your tools or legal moves on the board shown.`
+      ? `[App check] Your sentence "${w.sentence}" was stopped and not shown: ${w.reason} Everything you wrote after it was not shown either. Rephrase that point using only facts from your tools or legal moves on the board shown.${heard.length ? ` The player has heard: "${heard.join(' ')}" Go on from there, and do not say that again.` : ''}`
       : '';
     if (calls.length) {
       // cut off in the middle of a call: every call needs an answer, but none is run
@@ -112,7 +125,7 @@ export async function giveReply(t: Turn): Promise<void> {
       if (whole) continue;
     } else if (w) {
       stops++;
-      if (stops > MAX_REPHRASE && !shown) {
+      if (stops > MAX_REPHRASE && !shown && !t.unasked) {
         const safe = t.fallback?.() ?? FALLBACK_LINE;
         await report(s, emit, { kind: 'fallback_line', attempted: w.sentence, reason: 'Still wrong after 2 tries; a safe line was said instead.' });
         messages.push(
@@ -131,5 +144,5 @@ export async function giveReply(t: Turn): Promise<void> {
     once.speak = true;
     messages.push({ role: 'user', content: [{ type: 'text', text: '[App check] The player has heard nothing yet. Answer the player now, in words.' }] });
   }
-  if (!shown && !acted) say(LOST_LINE, t.reader());
+  if (!shown && !acted && !t.unasked) say(LOST_LINE, t.reader());
 }

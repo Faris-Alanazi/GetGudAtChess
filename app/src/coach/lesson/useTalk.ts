@@ -1,4 +1,4 @@
-// He talks to the coach in a lesson, or while he plays a game with him: typed, or spoken after one press on the microphone. The
+// He talks to the coach in a lesson, or while he plays a game with him: typed, or hands-free after a press on the microphone. The
 // page's side of lessonTalk.ts: the coach's AI on the app's own server, the voice, the microphone, and what the coach draws on
 // the board while he says it.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -35,6 +35,8 @@ export interface TalkSetup {
 
 export interface LessonTalking {
   say: (text: string) => void;
+  /** The board shows no reason for the better move: the coach's AI, when there is one, says what it sees there. */
+  reason: () => void;
   /** What the coach is busy with. */
   busy: Busy;
   /** Why he could not be asked, or why the microphone does not work. */
@@ -71,14 +73,13 @@ export function useTalk(setup: TalkSetup): LessonTalking {
   // ----- voice and microphone -----
   const [micOn, setMicOn] = useState(false);
   const aloud = useAloud(!!settings.coachAloud || micOn, settings.coachVoice === 'chosen');
-  const sayRef = useRef<(text: string) => void>(() => {});
-  const mic = useMic({ onWords: (t) => sayRef.current(t), voiceIdle: aloud.idle, voiceStop: aloud.hold, onSwitch: setMicOn, onError: setProblem });
+  const mic = useMic({ voiceIdle: aloud.idle, voiceStop: aloud.hold, onSwitch: setMicOn, onError: setProblem });
   const speak = useCallback((lines: readonly string[], goesOn: boolean) => {
     if (!lines.length) return;
     mic.coachStarted();
     if (goesOn) for (const l of lines) aloud.add(l, mic.coachSpeaking);
     else aloud.say(lines, mic.coachSpeaking);
-    mic.coachDone(true);
+    mic.coachDone();
   }, [aloud, mic]);
 
   // ----- the talk -----
@@ -103,6 +104,7 @@ export function useTalk(setup: TalkSetup): LessonTalking {
       setDrawing((x) => ({ place, list: x.place === place ? [...x.list, d] : [d] }));
     },
     hasKey: () => hasMind(useCoachStatus.getState().status),
+    effort: () => useCoachStatus.getState().status?.effort,
     ai: () => {
       const about = asks.current && live.current.about();
       if (!about) return null;
@@ -117,7 +119,7 @@ export function useTalk(setup: TalkSetup): LessonTalking {
     },
     onBusy: setBusy,
     onProblem: (text) => setProblem(text && `${text} Until then I go by my own rules.`),
-    onQuiet: (n) => { window.setTimeout(() => { for (let k = 0; k < n; k++) hands.current.mic.coachDone(true); }, SETTLE_MS); },
+    onQuiet: (n) => { window.setTimeout(() => { for (let k = 0; k < n; k++) hands.current.mic.coachDone(); }, SETTLE_MS); },
   }));
   useEffect(() => { talk.begin(); return () => talk.end(); }, [talk]);
   const { says } = setup.run.lesson;
@@ -132,11 +134,11 @@ export function useTalk(setup: TalkSetup): LessonTalking {
     setDrawing({ place: '', list: [] });
     talk.say(text);
   }, [talk]);
-  sayRef.current = say;
+  const reason = useCallback(() => talk.reason(), [talk]);
 
   // what was drawn belongs to what was being talked about
   const place = placeOf(setup.run.lesson);
   return useMemo(() => ({
-    say, busy, problem, mic: hasEars(status) ? mic : null, aloud, speak, drawing: drawing.place === place ? drawing.list : [],
-  }), [say, busy, problem, status, mic, aloud, speak, drawing, place]);
+    say, reason, busy, problem, mic: hasEars(status) ? mic : null, aloud, speak, drawing: drawing.place === place ? drawing.list : [],
+  }), [say, reason, busy, problem, status, mic, aloud, speak, drawing, place]);
 }

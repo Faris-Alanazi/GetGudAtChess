@@ -1,7 +1,7 @@
 // His mistakes over all his games: one kind of them, the newest or the costliest first. Made-up games only.
 import { describe, expect, it } from 'vitest';
 import type { GameAnalysis, GameRecord } from '../../src/contracts/types';
-import { findMistakes } from './findMistakes';
+import { findMistakes, kindName } from './findMistakes';
 import { madeUpChances, madeUpGame } from './madeUp';
 
 const DAY = 86_400_000;
@@ -49,6 +49,20 @@ describe('his mistakes over all his games', () => {
     expect(at(since)).toEqual(['a:7', 'a:3', 'b:7']);
     expect(since.looked_at).toBe('his 2 blitz and rapid games since 2026-12-15');
     expect(find({ kind: 'chance.mate' })).toMatchObject({ found: 0, in_games: 0, mistakes: [] });
+  });
+
+  it('says so while the app is still counting his games after an update: nothing found proves nothing then', () => {
+    const old = Object.fromEntries(Object.entries(analyses).map(([id, x]) => [id, id === 'a' ? x : { ...x, eventsVersion: 1 }]));
+    const r = findMistakes({ games, analyses: old, book: null, now: NOW }, { kind: 'safe.fork' });
+    expect(r).toMatchObject({ looked_at: 'his latest 1 blitz and rapid games', games_still_being_counted: 2, what_that_means: expect.stringContaining('still counting his games') });
+    expect(find({ kind: 'safe.fork' })).not.toHaveProperty('games_still_being_counted');
+  });
+
+  it('a free piece that was a pawn is called a pawn', () => {
+    const free = (bestUci: string) => kindName({ spot: 'chance.free_piece', cause: 'missed_shot', bestUci, fenBefore: 'r2qkbnr/pp2pppp/2b1P3/2Pp4/8/8/PPP2PPP/RNBQK1NR b KQkq - 0 7' });
+    expect(free('f7e6')).toBe('Chance? Not taking a free pawn');
+    expect(kindName({ spot: 'chance.free_piece', cause: 'missed_shot', bestUci: 'g7h6', fenBefore: 'r2qkbnr/pp2pppp/2b1P2B/2Pp4/8/8/PPP2PPP/RN1QK1NR b KQkq - 0 7' })).toBe('Chance? Not taking a free piece');
+    expect(free('d8a5')).toBe('Chance? Not taking a free piece');
   });
 
   it('leaves out the game that is open: he is looking at that one already', () => {

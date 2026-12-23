@@ -9,7 +9,7 @@ import type { LessonMoment } from '../../coach/brain/moments';
 import { questionBoard } from '../../coach/lesson/board';
 import type { TalkLine } from '../../coach/talk/Talk';
 import type { WhyStep } from '../../core/why';
-import { FRAMEWORK, LINE_COLOR, SAFE_QUESTION, type LineId } from '../../framework/lines';
+import { FRAMEWORK, LINE_COLOR, questionWords, type LineId } from '../../framework/lines';
 import { PANEL_SMALL } from '../frame/SidePanel';
 import { cx } from '../kit';
 
@@ -30,7 +30,7 @@ export function MindAnswers({ onPick }: { onPick: (m: Mind) => void }) {
 export interface MaybePress { mind: (m: Mind, words: string) => void; move: (uci: string) => void; hint: () => void }
 /** What was said in the lesson as lines of the talk; under the coach's "Do you mean this?" stand the answers to press. */
 export function linesOf(l: Lesson, part: string, press: MaybePress): (TalkLine & { id: number })[] {
-  return l.says.map((s) => ({ ...s, key: `${part}:${s.id}`, ...(l.maybe?.at === s.id ? { under: <MaybeAnswers lesson={l} press={press} /> } : {}) }));
+  return l.says.map((s) => ({ ...s, key: `${part}:${s.id}`, ...(l.maybe?.at === s.id && !l.maybe.piece ? { under: <MaybeAnswers lesson={l} press={press} /> } : {}) }));
 }
 function MaybeAnswers({ lesson, press }: { lesson: Lesson; press: MaybePress }) {
   const { minds = [], moves = [], hint, words } = lesson.maybe!;
@@ -69,7 +69,7 @@ export function WhySteps({ steps: all, on, onPick, first = 0 }: { steps: WhyStep
 /** The question that would have caught it, in its colour, word for word as beside every board. */
 export function Question({ q, lead }: { q: { line: LineId; safe: boolean }; lead?: ReactNode }) {
   const line = FRAMEWORK.find((l) => l.id === q.line)!;
-  const [name, ...rest] = (q.safe ? SAFE_QUESTION : `${line.name} ${line.question}`).split(' ');
+  const [name, ...rest] = questionWords(q).split(' ');
   return (
     <div className="cc-say" data-question-catch={q.safe ? 'safe' : q.line}>
       {lead && <p className="mb-1 text-sm text-muted">{lead}</p>}

@@ -31,10 +31,17 @@ export type Handler = (ctx: ToolCtx, input: Input) => Promise<unknown>;
 
 export const SIDE = (fen: string) => (fen.split(' ')[1] === 'b' ? 'black' : 'white');
 
+/** After an update the app counts his games once more (store/opponentSides.ts). Until that is done a search finds too little. */
+export const stillCounting = (waiting: number) => (waiting ? {
+  games_still_being_counted: waiting,
+  what_that_means: 'The app was updated and is counting these games once more. It does that by itself while it is open, and it takes a few minutes. They are missing here, so finding little or nothing proves nothing. Tell him that you are still counting his games and that he can ask again in a few minutes.',
+} : {});
+
 // ---------- arguments ----------
 
+/** `kind` null: the coach only asked, and no is the answer ("can he castle?"). That is not one of the times he was stopped. */
 export class Refusal extends Error {
-  constructor(message: string, public kind: Incident['kind'] = 'refused_action') {
+  constructor(message: string, public kind: Incident['kind'] | null = 'refused_action') {
     super(message);
   }
 }
@@ -235,8 +242,8 @@ function learnWords(s: CoachSessionRecord, move: string): void {
   if (!s.allowedSans.includes(move)) s.allowedSans.push(move);
 }
 
-/** A call that is not run: the coach reads why, and he can see it among the incidents. */
-export async function refused(ctx: Pick<ToolCtx, 's' | 'emit'>, name: string, input: unknown, reason: string, kind: Incident['kind'] = 'bad_tool_input'): Promise<ToolOutcome> {
-  await report(ctx.s, ctx.emit, { kind, tool: name, attempted: JSON.stringify(input ?? null), reason });
+/** A call that is not run: the coach reads why, and he can see it among the incidents (`kind` null: he need not). */
+export async function refused(ctx: Pick<ToolCtx, 's' | 'emit'>, name: string, input: unknown, reason: string, kind: Incident['kind'] | null = 'bad_tool_input'): Promise<ToolOutcome> {
+  if (kind) await report(ctx.s, ctx.emit, { kind, tool: name, attempted: JSON.stringify(input ?? null), reason });
   return { content: JSON.stringify({ accepted: false, refused: reason }), isError: true };
 }

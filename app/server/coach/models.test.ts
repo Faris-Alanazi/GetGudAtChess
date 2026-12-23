@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { CHAT_MODELS, TALK_MODEL, WRAP_UP_MODEL, currentModel, olderModel } from './models';
+import { CHAT_MODELS, EFFORTS, ROOM, TALK_MODEL, WRAP_UP_MODEL, bestEffort, currentEffort, currentModel, olderModel } from './models';
 import { PRICES, costOf, costOfReply } from './prices';
 
 describe('the models he can choose', () => {
-  it('offers the newest ones only, Sonnet first', () => {
-    expect(CHAT_MODELS).toEqual(['claude-sonnet-5-6', 'claude-opus-5-6', 'claude-haiku-5-5']);
+  it('offers the newest ones only, the best teacher first', () => {
+    expect(CHAT_MODELS).toEqual(['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5']);
     expect(TALK_MODEL).toBe(CHAT_MODELS[0]);
     expect(WRAP_UP_MODEL).toBe('claude-haiku-5-5');
   });
@@ -31,6 +31,23 @@ describe('the models he can choose', () => {
       const older = olderModel(m);
       if (older) expect(PRICES[older], older).toBeTruthy();
     }
+  });
+});
+
+describe('how long he may think', () => {
+  it('five levels; without a choice of his, or with one that is none, what is best for the model', () => {
+    expect(EFFORTS).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+    for (const m of [...CHAT_MODELS, 'claude-nobody-9']) {
+      expect(EFFORTS).toContain(bestEffort(m));
+      for (const e of EFFORTS) expect(currentEffort(e, m)).toBe(e);
+      for (const bad of [undefined, null, 3, '', 'HIGH', 'ultra']) expect(currentEffort(bad, m)).toBe(bestEffort(m));
+    }
+    expect(CHAT_MODELS.map(bestEffort)).toEqual(['low', 'medium', 'high']);
+  });
+  it('who thinks longer never has less room, and nobody more than the models can write', () => {
+    const rooms = EFFORTS.map((e) => ROOM[e]);
+    expect(rooms).toEqual([...rooms].sort((a, b) => a - b));
+    expect(Math.max(...rooms)).toBeLessThanOrEqual(128_000);
   });
 });
 

@@ -111,6 +111,11 @@ export interface LessonTurn {
    * and the question comes next). The coach then gives nothing away.
    */
   hidden?: boolean;
+  /**
+   * With `open: null` only: he has asked nothing. The page could only say that the engine likes the better move more
+   * (MoveWhy.bare), so it asks the coach for the reason; `message` is empty. When the coach finds none, nothing is said.
+   */
+  reason?: boolean;
   /** The open question in the words on the page. */
   asked?: string;
   /** What was said on the page about this moment, oldest first (at most the last 12 lines). */
@@ -137,6 +142,7 @@ export interface LessonTurn {
  * Everything else is what a button does. The server has checked every move on the board it belongs to.
  *  - back: that is not what he meant. The page puts the question before (`LessonTurn.before`) back and sends the same words
  *    once more, with that question as `open` and without `before`. Only ever sent when `before` was there.
+ *  - takeBack, keep: only in a game that is stopped: his move goes back, or it stands and the game goes on.
  *  - more: one more like it, from another game. repeat: say it again. style: talk to him in another way from now on.
  *  - which: he named a move, but his words fit all of these (uci, one to four): ask him which one. One alone: ask whether he
  *    means it. The question stays open.
@@ -144,7 +150,7 @@ export interface LessonTurn {
 export type LessonStep =
   | { do: 'answer'; mind?: LessonMind; uci?: string; reply?: string; yes?: boolean }
   | { do: 'which'; moves: string[] }
-  | { do: 'hint' | 'show' | 'skip' | 'next' | 'test' | 'wait' | 'back' | 'more' | 'repeat' }
+  | { do: 'hint' | 'show' | 'skip' | 'next' | 'test' | 'wait' | 'back' | 'more' | 'repeat' | 'takeBack' | 'keep' }
   | { do: 'style'; style: LessonTurn['style'] };
 
 /** The kind of slip, worked out by the app's code from the board (no model). */
@@ -194,10 +200,19 @@ export interface SessionRow {
   costUsd: number;
   incidents: number;
   lines: number;
+  /** What he said or asked first; the coach's first line where he said nothing. */
   firstLine?: string;
   summary?: string;
   ended: boolean;
 }
+
+/** The longest message to the coach, in letters. He may talk for minutes before he sends it. */
+export const MAX_MESSAGE = 4000;
+/** The sound the listening service takes, in samples a second; the first is what it likes best. */
+export const LISTEN_RATES: readonly number[] = [16_000, 48_000, 44_100, 24_000, 22_050, 8_000];
+
+/** How long Claude thinks before he answers: more of it is slower and costs more. */
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 export interface CoachStatus {
   anthropicKey: boolean;
@@ -205,6 +220,8 @@ export interface CoachStatus {
   /** The model he talks to, and the ones he can choose. The short summaries afterwards are always written by the small one. */
   models: { chat: string };
   modelChoices: { chat: string[] };
+  effort: Effort;
+  effortChoices: Effort[];
   voiceId?: string;
   voiceName?: string;
   dailyCapUsd: number;
@@ -214,12 +231,12 @@ export interface CoachStatus {
 
 const PIECE_WORDS: Record<string, string> = { K: 'king', Q: 'queen', R: 'rook', B: 'bishop', N: 'knight' };
 
-/** "Nf3" -> "knight to f3", "exd5" -> "pawn takes on d5", "O-O" -> "castles short". */
+/** "Nf3" -> "knight to f3", "exd5" -> "pawn takes on d5", "O-O" -> "castling short". */
 export function sanToWords(san: string): string {
   const check = san.endsWith('#') ? ', checkmate' : san.endsWith('+') ? ', check' : '';
   const s = san.replace(/[+#!?]/g, '');
-  if (s === 'O-O') return `castles short${check}`;
-  if (s === 'O-O-O') return `castles long${check}`;
+  if (s === 'O-O') return `castling short${check}`;
+  if (s === 'O-O-O') return `castling long${check}`;
   const promo = /=([QRBN])$/.exec(s);
   const body = promo ? s.slice(0, -2) : s;
   const to = body.slice(-2);
@@ -232,13 +249,21 @@ export function sanToWords(san: string): string {
 const SAN_TOKEN = '(?:O-O-O|O-O|0-0-0|0-0|[KQRBN][a-h]?[1-8]?x?[a-h][1-8](?:=[QRBN])?|[a-h]x[a-h][1-8](?:=[QRBN])?|[a-h][18]=[QRBN])[+#]?';
 const NUMBERED_RE = new RegExp(`\\b(\\d+)\\.(?:\\.\\.|…)?\\s*(${SAN_TOKEN}|[a-h][1-8])(?![A-Za-z0-9-])`, 'g');
 const BARE_SAN_RE = new RegExp(`(?<![A-Za-z0-9])(${SAN_TOKEN})(?![A-Za-z0-9-])`, 'g');
+/** Castling is the one move that is a verb in words: "play O-O" is "castle short", "White O-O" "White castles short". */
+const PLAY_CASTLING = /\b([Pp])lay(s|ed|ing)?\s+(O-O-O|0-0-0|O-O|0-0)(?![A-Za-z0-9-])/g;
+const CASTLED: Record<string, string> = { '': 'e', s: 'es', ed: 'ed', ing: 'ing' };
+const WHO_CASTLES = /\b(White|Black|[Hh]e|[Ss]he|[Ww]ho|opponent|(to|can|can't|cannot|could|should|will|would|may|might|must|[Yy]ou|[Tt]hey|[Ww]e|I|[Ll]et's|don't|didn't))\s+(O-O-O|0-0-0|O-O|0-0)(?![A-Za-z0-9-])/g;
+const sideOf = (token: string) => (token.length > 3 ? 'long' : 'short');
 
 /**
  * Turns any move code in a sentence into words, for showing and speaking:
  * "After 12. Nf3 you are fine." -> "After move 12, knight to f3 you are fine.", "Bxf7+ wins." -> "Bishop takes on f7, check wins."
  */
 export function notationToWords(text: string): string {
-  let out = text.replace(NUMBERED_RE, (_m, n: string, mv: string) => `move ${n}, ${sanToWords(mv.replace(/^0-0-0$/, 'O-O-O').replace(/^0-0$/, 'O-O'))}`);
+  let out = text
+    .replace(PLAY_CASTLING, (_m, p: string, end: string | undefined, mv: string) => `${p === 'P' ? 'C' : 'c'}astl${CASTLED[end ?? '']} ${sideOf(mv)}`)
+    .replace(WHO_CASTLES, (_m, who: string, bare: string | undefined, mv: string) => `${who} ${bare ? 'castle' : 'castles'} ${sideOf(mv)}`);
+  out = out.replace(NUMBERED_RE, (_m, n: string, mv: string) => `move ${n}, ${sanToWords(mv.replace(/^0-0-0$/, 'O-O-O').replace(/^0-0$/, 'O-O'))}`);
   out = out.replace(BARE_SAN_RE, (mv: string) => sanToWords(mv.replace(/^0-0-0/, 'O-O-O').replace(/^0-0/, 'O-O')));
   if (out !== text && /^[A-Z0-9]/.test(text) && /^[a-z]/.test(out)) out = out[0].toUpperCase() + out.slice(1);
   return out;

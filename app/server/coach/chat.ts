@@ -1,15 +1,16 @@
 // One message of his to the coach: which talk it belongs to, what the app adds to his words (the game, the board, the facts),
 // and what is kept and told to the page at the end. How the answer is made is in reply.ts.
 import type { GameAnalysis } from '../../src/contracts/types';
-import type { BoardStateMsg, CoachMode } from '../../src/coach/protocol';
+import { MAX_MESSAGE, type BoardStateMsg, type CoachMode } from '../../src/coach/protocol';
 import { turnOf } from './bill';
-import type { Part, StreamFn } from './claude';
+import { thinks, type Part, type StreamFn } from './claude';
 import { checkCap, coachSettings } from './data';
 import { applyBoardState, gameBits, gameHeader, type GameBits } from './game';
 import { PAGES_FOR, systemOf } from './handbook';
 import { runLessonTurn } from './lessonTurn';
 import type { CoachEngine } from './nodeEngine';
 import { runPlayTurn } from './playTurn';
+import { lookAhead } from './positionTools';
 import { readerFor } from './reader';
 import { giveReply } from './reply';
 import { readSaid, saidNote } from './said';
@@ -26,9 +27,6 @@ export const SENTENCE_CAP = 2;
 /** After "Tell me more". */
 export const SENTENCE_CAP_MORE = 4;
 const MORE_RE = /\btell me more\b/i;
-/** Room for thinking, tool calls and words together. */
-const MAX_TOKENS = 12_000;
-const MAX_LETTERS = 2000;
 const POSITION = '[Position] The player set this position up on the Board page and asks about it. It is not from a saved game. The player may change the position between messages; the latest "[Board now]" is what they see.';
 
 export interface ChatRequest {
@@ -76,8 +74,7 @@ export async function runChatTurn(req: ChatRequest, emit: Emit, deps: ChatDeps):
   if (mode === 'lesson') return runLessonTurn(req, emit, deps);
   if (mode === 'talk') return runTalkTurn(req, emit, deps);
   if (mode === 'play') return runPlayTurn(req, emit, deps);
-  const { chatModel } = await coachSettings();
-  const s = await sessionFor(req.sessionId, mode, mode === 'review' ? req.gameId : undefined, chatModel);
+  const s = await sessionFor(req.sessionId, mode, mode === 'review' ? req.gameId : undefined, await coachSettings());
 
   // what the app adds to his words. Anything odd in it is told to the page, and nothing is kept.
   const content: Part[] = [];
@@ -95,14 +92,15 @@ export async function runChatTurn(req: ChatRequest, emit: Emit, deps: ChatDeps):
   add(await toneNote(s));
   add(applyBoardState(s, bits, board));
   add(saidNote(readSaid(req.said)));
-  const text = String(req.message ?? '').slice(0, MAX_LETTERS).trim() || 'Go on.';
+  const text = String(req.message ?? '').slice(0, MAX_MESSAGE).trim() || 'Go on.';
   add(text);
   addHis(s, req.said, text, { ply: s.view?.ply, fen: s.view?.fen });
+  lookAhead(deps.engine, s.view?.fen);
   s.messages.push({ role: 'user', content });
 
   return turnOf(s, emit, async () => giveReply({
     s, emit, stream: deps.stream,
-    ask: { system: await systemOf(s, PAGES_FOR[mode]), tools: toolDefsFor(mode), messages: s.messages, maxTokens: MAX_TOKENS, effort: 'medium', grows: true },
+    ask: { system: await systemOf(s, PAGES_FOR[mode]), tools: toolDefsFor(mode), messages: s.messages, ...thinks(s), grows: true },
     cap: MORE_RE.test(text) ? SENTENCE_CAP_MORE : SENTENCE_CAP,
     reader: readerFor(s, bits),
     run: (name, input, out) => runTool({ s, ...bits, engine: deps.engine, emit: out }, name, input),

@@ -5,6 +5,7 @@ import type { Move, PieceSymbol, Square } from 'chess.js';
 import { load, moveToUci, nullMoveFen, seeGain, valueOf } from './board';
 import { phaseOf } from './phases';
 import { quietDetail, reach } from './quiet';
+import { stops } from './stops';
 import { pinOf } from './trade';
 
 type Side = 'w' | 'b';
@@ -207,5 +208,12 @@ interface Words { Your: string; your: string; their: string }
  * word. `next`: what follows each move in the engine's line (it tells a trade from a capture).
  */
 export function quietWords(his: Move, best: Move, v: Words, next: { played?: Move; best?: Move } = {}): { better: string | null; played: string | null } {
-  return { better: moveWords(best, v.your, v.their, next.best, { move: his, next: next.played })?.text ?? null, played: did(his, best, next, v) };
+  const own = moveWords(best, v.your, v.their, next.best, { move: his, next: next.played });
+  const stop = next.played ? stops(best, next.played, v, next.best) : null;
+  // a piece it goes for, a new piece, a safe king: that says enough. Else what it does about their answer says more, and when
+  // that answer is gone altogether, also more than a pawn it attacks
+  const pawn = !!own?.on && load(best.after)?.get(own.on)?.type === 'p';
+  const clear = (!!own?.on && !pawn) || castles(best) || (bringsOut(best) && !bringsOut(his)) || !!own?.text.includes(' while ');
+  const better = own && (clear || (pawn && !stop?.startsWith('it '))) ? own.text : stop ?? own?.text ?? null;
+  return { better, played: did(his, best, next, v) };
 }

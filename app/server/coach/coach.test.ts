@@ -72,7 +72,7 @@ describe('reading moves in sentences', () => {
   it('speaks moves in words, including promotion and castling', () => {
     expect(sanToWords('Nxe5+')).toBe('knight takes on e5, check');
     expect(sanToWords('e8=Q#')).toBe('pawn to e8, becomes a queen, checkmate');
-    expect(sanToWords('O-O')).toBe('castles short');
+    expect(sanToWords('O-O')).toBe('castling short');
     expect(playMove('4k3/P7/8/8/8/8/8/4K3 w - - 0 1', 'a7a8q')?.san).toBe('a8=Q+');
   });
 });

@@ -58,7 +58,7 @@ export function namesMove(reply: string, san: string): boolean {
   const words = sanToWords(s).toLowerCase();
   const text = reply.toLowerCase();
   if (text.includes(words)) return true;
-  if (s.startsWith('O-O')) return text.includes(s === 'O-O' ? 'castle' : 'castles long') || text.includes(s === 'O-O' ? 'kingside' : 'queenside');
+  if (s.startsWith('O-O')) return (s === 'O-O' ? /castl/ : /castl\w+ long/).test(text) || text.includes(s === 'O-O' ? 'kingside' : 'queenside');
   const to = /([a-h][1-8])(=[QRBN])?$/.exec(s)?.[1];
   const role = ({ K: 'king', Q: 'queen', R: 'rook', B: 'bishop', N: 'knight' } as Record<string, string>)[s[0]] ?? 'pawn';
   return findMentions(reply).some((m) => m.kind === 'spoken' && m.to === to && (!m.role || m.role === role));

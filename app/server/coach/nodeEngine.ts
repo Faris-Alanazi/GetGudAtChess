@@ -15,11 +15,37 @@ export interface CoachEngine {
   close(): void;
 }
 
+/** How many answers of the engine are kept: a second question about the same position needs no new search. */
+const KEPT = 60;
+const copy = (lines: EngineLine[]): EngineLine[] => lines.map((l) => ({ ...l, pv: [...l.pv] }));
+
+/** The last answers of an engine, each under what it was asked. */
+export class KeptAnswers {
+  private kept = new Map<string, EngineLine[]>();
+  static key = (fen: string, nodes: number, multipv: number, searchmoves?: string[]): string => [fen, nodes, multipv, ...(searchmoves ?? ['all'])].join('|');
+
+  get(key: string): EngineLine[] | undefined {
+    const lines = this.kept.get(key);
+    if (!lines) return undefined;
+    this.kept.delete(key);
+    this.kept.set(key, lines);
+    return copy(lines);
+  }
+
+  /** `cut`: the time ended the search before it was through. The next one may get further, so this one is not kept. */
+  put(key: string, lines: EngineLine[], cut: boolean): void {
+    if (cut || !lines.length) return;
+    this.kept.set(key, copy(lines));
+    if (this.kept.size > KEPT) this.kept.delete(this.kept.keys().next().value!);
+  }
+}
+
 class ChildEngine implements CoachEngine {
   private child: ChildProcessWithoutNullStreams | null = null;
   private session: UciSession | null = null;
   private ready: Promise<void> | null = null;
   private chain: Promise<unknown> = Promise.resolve();
+  private kept = new KeptAnswers();
 
   /** `gentle`: it gives way to everything else on the computer (the background jobs). */
   constructor(private appRoot: string, private gentle = false) {}
@@ -59,12 +85,20 @@ class ChildEngine implements CoachEngine {
   analyse(fen: string, nodes: number, multipv: number, searchmoves?: string[], maxMs?: number): Promise<EngineLine[]> {
     const chess = new Chess(fen); // throws on a bad position
     if (chess.moves().length === 0) return Promise.resolve([]);
+    const key = KeptAnswers.key(fen, nodes, multipv, searchmoves);
+    const had = this.kept.get(key);
+    if (had) return Promise.resolve(had);
     const run = async () => {
+      const meanwhile = this.kept.get(key); // the same question was waiting before this one
+      if (meanwhile) return meanwhile;
       // a gentle engine gets almost no time while the computer is busy: it waits for its turn instead of giving up and
       // starting the same search again (measured: 2 seconds of work in two and a half minutes)
       await withTimeout(this.start(), this.gentle ? 5 * 60_000 : 30_000, 'The engine did not start.');
+      const began = performance.now();
       const raw = await withTimeout(this.session!.search(fen, nodes, multipv, searchmoves, maxMs), this.gentle ? 15 * 60_000 : 60_000, 'The engine took too long.');
-      return toEngineLines(fen, raw);
+      const lines = toEngineLines(fen, raw);
+      this.kept.put(key, lines, maxMs !== undefined && performance.now() - began >= maxMs);
+      return lines;
     };
     const p = this.chain.then(run, run);
     this.chain = p.catch(() => undefined);

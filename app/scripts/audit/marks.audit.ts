@@ -17,10 +17,11 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { Chess } from 'chess.js';
 import type { EngineLine, GameAnalysis, GameRecord, MoveRecord } from '../../src/contracts/types';
-import { ENGINE, MISTAKE_LOSS } from '../../src/contracts/config';
+import { ENGINE } from '../../src/contracts/config';
 import { winningCaptures } from '../../src/core/board';
 import { SPECIAL_VERSION, looksLikeSacrifice, withSpecials } from '../../src/core/special';
-import { labelFor, moveAccuracy } from '../../src/core/win';
+import { marksOf } from '../../src/core/marks';
+import { moveAccuracy } from '../../src/core/win';
 import { closeEngine, getEngine } from '../../server/coach/nodeEngine';
 
 const appRoot = process.cwd();
@@ -83,6 +84,7 @@ describe(`proof run, share ${shard} of ${shards}`, () => {
     const old = { brilliant: 0, great: 0 };
     let moves = 0;
     for (const a of analyses) {
+      const marks = marksOf(a.moves);
       a.moves.forEach((m, i) => {
         moves++;
         const where = `${a.gameId} ply ${m.ply}`;
@@ -97,9 +99,8 @@ describe(`proof run, share ${shard} of ${shards}`, () => {
         if (Math.abs(m.accuracy - moveAccuracy(m.loss)) > 1e-9) fault('accuracy does not follow from the points lost', where);
         const next = a.moves[i + 1];
         if (next && Math.abs(next.winBefore - (100 - m.winAfter)) > 1e-6) fault('the next move starts from another number', where);
-        const prev = a.moves[i - 1];
-        const missed = i > 0 && prev.loss >= MISTAKE_LOSS && m.loss >= MISTAKE_LOSS;
-        if (m.label !== labelFor(m.loss, m.bestUci !== undefined && m.bestUci === m.uci, missed)) fault('the label is not the one the rules give', where);
+        if (m.label !== marks[i].label) fault('the label is not the one the rules give', where);
+        if ((m.special ?? undefined) !== marks[i].special) fault('Brilliant or Great is not what the rules give', where);
       });
     }
     save('part-a.json', { analyses: analyses.length, moves, faults, examples, labels, oldRules: old });

@@ -1,10 +1,10 @@
 // A coaching session: the conversation, what the board shows, cost, and the incident log.
 import type { Color } from '../../src/contracts/types';
 import type { Style } from '../../src/coach/brain/talk';
-import type { CoachAction, CoachEvent, CoachMode, SentenceDraw } from '../../src/coach/protocol';
+import type { CoachAction, CoachEvent, CoachMode, SentenceDraw, SessionRow } from '../../src/coach/protocol';
 import { chooseModel, type Sent, type Speaker } from './claude';
 import type { MarkBook } from './drawing';
-import { COL, readAll, save } from './data';
+import { COL, readAll, save, type CoachSettings } from './data';
 import { readSaid } from './said';
 
 export type Emit = (e: CoachEvent) => void;
@@ -111,13 +111,15 @@ export function newSession(id: string, gameId: string | undefined, model: string
   return s;
 }
 
-/** The talk his message belongs to: the one that is there, or a new one. It stays what it began as. */
-export async function sessionFor(id: string, mode: CoachMode, gameId: string | undefined, model: string): Promise<CoachSessionRecord> {
+/** The talk his message belongs to: the one that is there, or a new one. It stays what it began as; who answers, and how long he
+ *  thinks, is what Settings say now. */
+export async function sessionFor(id: string, mode: CoachMode, gameId: string | undefined, { chatModel: model, effort }: Pick<CoachSettings, 'chatModel' | 'effort'>): Promise<CoachSessionRecord> {
   const old = await loadSession(id);
   if (old && (old.mode ?? 'review') !== mode) throw new Error('This talk belongs to another page. Start a new one.');
   const s = old ?? newSession(id, gameId, model);
   s.mode = mode;
   s.ended = false;
+  s.effort = effort;
   chooseModel(s, model);
   return s;
 }
@@ -172,6 +174,17 @@ export async function listSessions(): Promise<CoachSessionRecord[]> {
   for (const [id, s] of live) byId.set(id, s);
   return [...byId.values()].filter((s) => s.transcript.length > 0).sort((a, b) => b.updatedAt - a.updatedAt);
 }
+
+/** The same for the list on the Coach page. A talk without a summary is known by what he said first, not by how the coach began. */
+export const sessionRows = async (): Promise<SessionRow[]> => (await listSessions()).map((s) => {
+  const first = (role: 'owner' | 'coach') => s.transcript.find((t) => t.role === role)?.text;
+  const his = first('owner');
+  return {
+    id: s.id, mode: s.mode ?? 'review', gameId: s.gameId, createdAt: s.createdAt, updatedAt: s.updatedAt,
+    costUsd: s.costUsd, incidents: s.incidents, lines: s.transcript.length,
+    firstLine: his ? `You: ${his}` : first('coach'), summary: s.summary, ended: !!s.ended,
+  };
+});
 
 export async function listIncidents(): Promise<Incident[]> {
   const list = await readAll<Incident>(COL.incidents);

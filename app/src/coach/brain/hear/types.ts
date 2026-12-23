@@ -4,6 +4,7 @@ import type { PieceSymbol } from 'chess.js';
 import type { LessonMoment } from '../moments';
 import type { Mind, Style } from '../talk';
 import type { TestAsk } from '../whatIf';
+import type { Lead } from './line';
 
 /** Something the coach asked on top of its question. */
 export interface Maybe {
@@ -15,6 +16,8 @@ export interface Maybe {
   fen?: string;
   /** "Shall I give you a hint?" */
   hint?: true;
+  /** "The king. Where does it go?": what he says next is about that piece. */
+  piece?: PieceSymbol;
   /** What he had said. */
   words: string;
 }
@@ -26,6 +29,8 @@ export interface Ear {
   m?: LessonMoment;
   /** show: a move of theirs he was worried about (else his own next move). */
   fear?: boolean;
+  /** show: his own words about what he had in mind. "It" is what he spoke of there. */
+  said?: string;
   /** test: what is asked about the move. */
   ask?: TestAsk;
   maybe?: Maybe;
@@ -48,20 +53,22 @@ export type About = 'try' | 'better' | 'why' | 'standing' | 'theirs' | 'mine' | 
 export type Social = 'thanks' | 'hello' | 'ok' | 'sorry' | 'laugh' | 'bye';
 
 export type Heard =
-  /** uci: his next move, or theirs that he feared. reply: their answer he says he did not see. */
-  | { kind: 'mind'; mind: Mind; uci?: string; reply?: string }
+  /** uci: his next move, or theirs that he feared. reply: their answer he says he did not see. then: what he wants right after it. */
+  | { kind: 'mind'; mind: Mind; uci?: string; reply?: string; then?: 'show' | 'hint' | 'skip' }
   | { kind: 'move'; uci: string }
   | { kind: 'which'; moves: string[] }
   | { kind: 'piece'; piece: PieceSymbol }
-  /** No such move there. what: he spoke of a check or a checkmate, and there is none. */
-  | { kind: 'impossible'; what?: 'check' | 'mate' }
+  /** No such move there. what: he spoke of a check or a checkmate, and there is none. why: what forbids it, said to him. */
+  | { kind: 'impossible'; what?: 'check' | 'mate'; why?: string }
   | { kind: 'guess'; yes: boolean }
   | { kind: 'unsure' }
   | { kind: 'do'; what: Do }
-  | { kind: 'style'; style: Style }
+  /** rest: what he asks in the same breath. */
+  | { kind: 'style'; style: Style; rest?: string }
   /** Not what he meant. rest: what he says he meant, when he says it at once. */
   | { kind: 'notThat'; rest: string }
-  | { kind: 'ask'; about: About; uci?: string; fen?: string; word?: string; square?: string }
+  /** try: the move and the board it is played on; lead: the moves he names before it, or their answer, played first. */
+  | { kind: 'ask'; about: About; uci?: string; fen?: string; lead?: Lead; word?: string; square?: string }
   | { kind: 'social'; what: Social }
   | { kind: 'lost' };
 

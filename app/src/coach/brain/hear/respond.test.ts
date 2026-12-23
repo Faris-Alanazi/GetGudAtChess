@@ -63,6 +63,26 @@ describe('"What did you have in mind?": his words are the answer, and the questi
     expect(t.l.says.filter((s) => s.who === 'you').map((s) => s.text)).toEqual(['i just moved too fast']);
     expect(t.back).toEqual(['3 seconds, with 5 minutes left. You had the time. Take it now.', 'It\'s their turn. What do they play?']);
   });
+  it('an answer and "show me" in one breath: both are done, and nothing is asked in between', () => {
+    const t = new Talk(TAKE).say('no idea, just show me the move');
+    expect(t.did).toEqual(['showMe']);
+    expect(t.l).toMatchObject({ stage: 'why', runs: [{ mind: 'none', words: 'no idea, just show me the move', thinking: 'no_plan', found: 'shown' }] });
+    expect(t.back).toEqual(['Honest answer. Then the position has to tell you what to do.', expect.stringMatching(/^(This is it|Here)\. \.\.\.dxe5\.$/)]);
+    // a plan, or a worry: he is not asked to show it first
+    expect(new Talk(THREAT).say('i was scared of the bishop, show me').l).toMatchObject({ stage: 'why', runs: [{ mind: 'fear', found: 'shown' }] });
+    // only "show me": the same, without an answer
+    const u = new Talk(TAKE).say('show me');
+    expect(u.back).toHaveLength(2);
+    expect(u.l).toMatchObject({ stage: 'why', runs: [{ found: 'shown' }] });
+    expect(u.l.runs[0].mind).toBeUndefined();
+  });
+  it('an answer and "give me a hint", or "next one"', () => {
+    const t = new Talk(TAKE).say('i just moved too fast, give me a hint');
+    expect(t.l).toMatchObject({ stage: 'find', runs: [{ mind: 'fast', hint: true }] });
+    expect(t.back.at(-1)).toMatch(/^A hint: /);
+    const u = new Talk(TAKE, CHANCE).say('i just moved too fast, next one');
+    expect(u.l).toMatchObject({ stage: 'mind', i: 1, runs: [{ mind: 'fast' }, {}] });
+  });
   it('a worry with its move: he is not asked to show it, it is checked at once', () => {
     const t = new Talk(THREAT).say('i was scared he takes my knight');
     expect(t.l.runs[0].mind).toBe('fear');
@@ -73,6 +93,46 @@ describe('"What did you have in mind?": his words are the answer, and the questi
     t.act({ type: 'shown', verdict: v });
     // the move is in his words already: it is not written once more
     expect(t.l.says.slice(-2).map((s) => s.text)).toEqual(['i was scared he takes my knight', 'You were right to worry.']);
+  });
+  it('his worry has its verdict, and nothing is asked just now: a piece or a move he names is meant for the question that comes', () => {
+    /** The knight on h6 is free; he played his king, worried about ...Nf5. */
+    const told = (m: LessonMoment, uci: string) => {
+      const t = new Talk(m).act({ type: 'mind', mind: 'fear', words: 'x', said: true }).act({ type: 'checking', uci, by: 'words' });
+      return t.act({ type: 'shown', verdict: { thinking: 'imagined', say: 'That was no threat.', start: m.fenBefore, uci } });
+    };
+    const t = told(CHANCE, 'h6f5');
+    expect(t.l).toMatchObject({ stage: 'show', demo: { uci: 'h6f5' } });
+    expect(t.open).toBeNull();
+    t.say('just tell me if it is the king, yes or no');
+    expect(t.open).toBe('move');
+    // first what he asked, then the question of the coach
+    expect(t.back).toEqual(['Not the king. I have another piece in mind.', 'There was something here for you. Find it.']);
+    expect(t.l.silent).toBeUndefined();
+    // the right piece: where it goes is the next question, and the other one is not asked on top
+    const b = told(CHANCE, 'h6f5').say('is it the bishop');
+    expect(b.back).toEqual(['The bishop, yes. Where does it go?']);
+    expect(b.say('takes the knight').did).toEqual(['check c1h6']);
+    // his better move, before anybody asked for it
+    const m = told(CHANCE, 'h6f5').say('bishop takes h6');
+    expect(m.did).toEqual(['check c1h6']);
+    m.act({ type: 'tried', found: { how: 'yes', say: 'Bxh6. It wins a knight.', start: CHANCE.fenBefore, uci: 'c1h6' } });
+    expect(m.l).toMatchObject({ stage: 'why', runs: [{ mind: 'fear', found: 'first' }] });
+    expect(m.back.join(' ')).not.toMatch(/\?/);
+    // the AI has understood a move that can only be played on the next board
+    const a = told(CHANCE, 'h6f5');
+    a.do(respond(sure(heardOf({ do: 'answer', uci: 'c1h6' }, a.l)), 'grab the horsey over there', a.l, a.w, { ai: false, can: {}, facts: {}, fen: '' }), '');
+    expect(a.did).toEqual(['check c1h6']);
+    expect(a.l.stage).toBe('find');
+    // another move of theirs that he was worried about is still that
+    const w = told(CHANCE, 'h6f5').say('and king to e7');
+    expect(w.l.stage).toBe('show');
+    // too deep to ask: he hears what happened, and the AI reads his words with that on the table
+    const deep = { ...CHANCE, ask: null };
+    const d = told(deep, 'h6f5');
+    d.ai = true;
+    d.say('is it the king?');
+    expect(d.l.stage).toBe('why');
+    expect(d.did).toEqual(['ai']);
   });
   it('what he did not see is the answer to the next question: that one is not asked', () => {
     const t = new Talk(TAKE).say('i didnt see that he takes my knight with the pawn');
@@ -212,11 +272,32 @@ describe('a move on the board, said in words', () => {
   it('that cannot be played', () => {
     const t = at(TAKE).say('rook to h8');
     expect(t.open).toBe('reply');
-    expect(t.back).toEqual(['That move isn\'t possible here. Try another one.']);
+    expect(t.back).toEqual(['They have no rook left on the board. Try another one.']);
+    // with their turn on the board, a reason would be about the wrong knight
+    expect(at(TAKE).say('what if my knight takes on h8').back[0]).not.toMatch(/no knight/);
+  });
+  it('only the piece: right or not, he hears it, and what he says next is about that piece', () => {
+    const t = at(TAKE).say('is it the pawn?');
+    expect(t.back).toEqual(['The pawn, yes. Where does it go?']);
+    expect(t.say('it takes the knight').did).toEqual(['check d6e5']);
+    const k = at(TAKE).say('just tell me if its the king, yes or no');
+    expect(k.back).toEqual(['Not the king. I have another piece in mind.']);
+    expect(k.open).toBe('reply');
+    // where it goes, told by its neighbour: the bishop is only the place
+    const b = at(CHANCE).say('the bishop');
+    expect(b.back).toEqual(['The bishop, yes. Where does it go?']);
+    expect(b.l.maybe).toMatchObject({ piece: 'b' });
+    expect(at(CHANCE).say('my bishop').back).toEqual(['The bishop, yes. Where does it go?']);
+  });
+  it('a question about a piece is no answer', () => {
+    const t = at(TAKE);
+    t.ai = true;
+    expect(t.say('why though, what does the king do there').did).toEqual(['ai']);
+    expect(at(TAKE).say('what about the pawn').back).toEqual(['The pawn, yes. Where does it go?']);
   });
   it('a hint, then the piece again, then "show me"', () => {
     const t = at(CHANCE).say('give me a hint');
-    expect(t.back).toEqual(['A hint: the piece on c1 moves.']);
+    expect(t.back).toEqual(['A hint: your bishop on c1 moves.']);
     expect(t.say('another hint').back[0]).toMatch(/Look at c1 again\. If you'd rather see it, say "show me"\.$/);
     t.say('show me');
     expect(t.did).toEqual(['showMe']);
@@ -239,7 +320,7 @@ describe('a move on the board, said in words', () => {
   it('only the piece: where does it go?', () => {
     const t = at(CHANCE).say('the bishop');
     expect(t.back).toEqual(['The bishop, yes. Where does it go?']);
-    expect(at(CHANCE).say('the king').back).toEqual(['The king. Where does it go?']);
+    expect(at(CHANCE).say('the king').back).toEqual(['Not the king. I have another piece in mind.']);
   });
   it('more than one fits: he picks one', () => {
     const t = at(CHANCE);
@@ -312,6 +393,15 @@ describe('once the reason is out', () => {
   it('a move of his own is looked up', () => {
     expect(out().say('what if i play Nd4').did).toEqual(['look f3d4']);
   });
+  it('a move with a "why" beside it: he wants to know something else about it', () => {
+    const did = (x: string, ai: boolean) => { const t = out(); t.ai = ai; return t.say(x).did; };
+    for (const x of ['wait, I can play Nd4. why is it only a pawn?', 'why is it only a pawn if I play Nd4', 'and if I play Nd4, how come that is better?']) {
+      expect(did(x, true), x).toEqual(['ai']);
+      // without the AI the move is looked up: better than nothing
+      expect(did(x, false), x).toEqual(['look f3d4']);
+    }
+    for (const x of ['why not Nd4?', 'why can\'t I play Nd4?', 'why is Nd4 bad?', 'I play Nd4, why not?']) expect(did(x, true), x).toEqual(['look f3d4']);
+  });
   it('a question the rules know nothing about: the AI, or the truth', () => {
     const t = out();
     t.ai = true;
@@ -366,7 +456,7 @@ const THEIRS = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1';
 
 describe('a game with the coach is stopped', () => {
   it('his words do what the two buttons do', () => {
-    for (const s of ['take it back', 'ok take my move back', 'undo', 'let me try something else']) expect(game(TAKE).say(s).did, s).toEqual(['takeBack']);
+    for (const s of ['take it back', 'ok take my move back', 'undo', 'let me try something else', 'oh no ok give me my knight back', 'can I have my queen back please', 'put it back']) expect(game(TAKE).say(s).did, s).toEqual(['takeBack']);
     for (const s of ['keep it', 'i keep my move', 'play on anyway', 'dont take it back']) expect(game(TAKE).say(s).did, s).toEqual(['keep']);
     expect(game(TAKE).say('i resign this game').did).toEqual(['resign']);
   });
@@ -424,6 +514,15 @@ describe('a game with the coach goes on', () => {
     expect(game(null).say('nf3').say('Nf3').did).toEqual(['check g1f3']);
     expect(game(null).say('what if i play Nf3').say('play it').did).toEqual(['check g1f3']);
   });
+  it('a question about a move is answered by the AI; without a key he may at least play it', () => {
+    const did = (x: string, ai: boolean) => { const t = game(null); t.ai = ai; return t.say(x); };
+    for (const s of ['where should my knight go, to f3 or h3?', 'why not d4, doesnt that block something', 'can I play knight f3 here?', 'is d4 a good idea', 'what do you think about knight f3', 'should I push the pawn to e4']) {
+      expect(did(s, true).did, s).toEqual(['ai']);
+      expect(did(s, false).l.maybe?.moves?.length, s).toBeGreaterThan(0);
+    }
+    // the move alone, also with the question mark that speech to text likes to put there
+    for (const s of ['knight f3', 'knight to f3?', 'let\'s play d4', 'ok d4 then', 'I take the pawn to e4']) expect(did(s, true).l.maybe?.moves?.length, s).toBe(1);
+  });
   it('"no" leaves everything as it is, and on another board the "yes" is worth nothing', () => {
     const t = game(null).say('knight to f3').say('no');
     expect(t.did).toEqual([]);
@@ -440,7 +539,10 @@ describe('a game with the coach goes on', () => {
   });
   it('a move that cannot be played: he hears that at once, and asked why, the AI may tell', () => {
     expect(game(null).say('queen takes f7').did).toEqual([]);
-    expect(game(null).say('queen takes f7').back).toEqual(['That move isn\'t possible here. Try another one.']);
+    expect(game(null).say('queen takes f7').back).toEqual(['Your queen on d1 can\'t get to f7 in one move. Try another one.']);
+    // asked with "what about" and without a key: the reason is the answer
+    const PINNED = '4k3/8/8/4q3/8/8/4N3/4K3 w - - 0 1';
+    for (const s of ['knight to f4', 'what about knight to f4?', 'can i play knight f4']) expect(game(null, PINNED).say(s).back, s).toEqual(['Your knight on e2 is pinned: it stands between your king and their queen on e5, so it can\'t go there. Try another one.']);
     const t = game(null);
     t.ai = true;
     expect(t.say('why cant my queen take on f7?').did).toEqual(['ai']);

@@ -7,6 +7,7 @@ import type { CoachEvent } from '../../src/coach/protocol';
 import { setDataDir } from './data';
 import { newSession } from './session';
 import type { CoachEngine } from './nodeEngine';
+import { LOOK_MS, lookAhead } from './positionTools';
 import { runTool } from './tools';
 import type { ToolCtx } from './toolKit';
 
@@ -64,6 +65,41 @@ describe('the position a tool is asked about', () => {
     asked.length = 0;
     await open().call('evaluate_position', { fen: '4k3/8/8/8/8/8/8/4K2R w KQkq - 0 1' });
     expect(asked).toEqual(['4k3/8/8/8/8/8/8/4K2R w K - 0 1']);
+  });
+});
+
+describe('how long he waits for the engine', () => {
+  /** Every question to the engine: the position, how many moves, and the time it has. */
+  const watched = () => {
+    const seen: string[] = [];
+    const slow: CoachEngine = { analyse: async (fen, nodes, lines, only, maxMs) => { seen.push([fen, nodes, lines, maxMs].join('|')); return engine.analyse(fen, nodes, lines, only, maxMs); }, close: () => {} };
+    return { seen, slow };
+  };
+
+  it('every look ends after a time, also on a busy computer', async () => {
+    const { seen, slow } = watched();
+    const { s, call } = open({ engine: slow });
+    s.board = { fen: FEN, ply: 0, inSideLine: false };
+    await call('evaluate_position', {});
+    await call('evaluate_move', { move: 'Nxe5' });
+    await call('read_move', { move: 'Nxe5' });
+    await call('ask_question', { kind: 'best_move', question: 'What would you play?' });
+    expect(seen.length).toBeGreaterThan(5);
+    for (const q of seen) expect(Number(q.split('|')[3]), q).toBeLessThanOrEqual(LOOK_MS);
+  });
+
+  it('the look at the board ahead is the very question the tools ask', async () => {
+    const { seen, slow } = watched();
+    lookAhead(slow, FEN);
+    await open({ engine: slow }).call('evaluate_position', { fen: FEN });
+    await open({ engine: slow }).call('evaluate_move', { fen: FEN, move: 'Nxe5' });
+    expect(new Set(seen.slice(0, 3)).size).toBe(1);
+    // a board that cannot be, or none: the engine is not asked
+    seen.length = 0;
+    lookAhead(slow, undefined);
+    lookAhead(slow, 'nonsense');
+    lookAhead(slow, '4k3/8/8/8/8/8/8/4QK2 w - - 0 1');
+    expect(seen).toEqual([]);
   });
 });
 

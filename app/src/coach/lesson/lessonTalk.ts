@@ -6,15 +6,17 @@
 // no network here: the lesson, the engine and the AI are passed in, so all of it is tested with fakes.
 import type { Look } from '../../why/why';
 import { askBoard, lastMove, writeMove } from '../brain/judge';
-import { hiddenIn, momentNow, openKind, testNow, type Lesson, type LessonEvent, type LessonWords, type SayItem } from '../brain/lesson';
+import { ending, hiddenIn, momentNow, openKind, testNow, type Lesson, type LessonEvent, type LessonWords, type SayItem } from '../brain/lesson';
 import { hear } from '../brain/hear/hear';
+import { lastOf, led, type Lead } from '../brain/hear/line';
 import { tryOut } from '../brain/hear/replies';
 import { earOf, heardOf, respond, type Doing, type Page, type PageButton } from '../brain/hear/respond';
 import { sure, type Ear, type Hearing } from '../brain/hear/types';
 import { MIND_SAYS, type Style } from '../brain/talk';
 import { testQuestion } from '../brain/whatIf';
-import type { CoachEvent, LessonStep, LessonTurn, SentenceDraw } from '../protocol';
+import type { CoachEvent, Effort, LessonStep, LessonTurn, SentenceDraw } from '../protocol';
 import { NODES } from '../brain/looks';
+import { questionWords } from '../../framework/lines';
 
 /** The page as it stands when he says something. */
 export interface PageNow extends Omit<Page, 'ai'> {
@@ -42,6 +44,8 @@ export interface TalkDeps {
   draw: (d: SentenceDraw) => void;
   /** The coach's AI; null: there is no key, or he does not want it. */
   ai: () => AskAi | null;
+  /** How long the AI was told to think (Settings): the lesson waits accordingly. */
+  effort?: () => Effort | undefined;
   /** There is a key, whether he wants it used or not. */
   hasKey?: () => boolean;
   /** What the coach is busy with: the engine looks, or his AI thinks. */
@@ -55,8 +59,8 @@ export type Busy = 'look' | 'think' | null;
 /** Null: no moment is on the page, he talks about the game he is playing. `said`: what the AI has not heard yet of such a talk. */
 export type AskAi = (message: string, turn: LessonTurn | null, onEvent: (e: CoachEvent) => void, signal: AbortSignal, said: { who: 'coach' | 'you'; text: string }[]) => Promise<void>;
 
-/** The AI has this long; then the rules answer. */
-export const AI_MS = 45_000;
+/** The AI has this long, by how much it may think; then the rules answer. */
+export const AI_MS: Record<Effort, number> = { low: 45_000, medium: 45_000, high: 60_000, xhigh: 120_000, max: 300_000 };
 /** The engine has this long for a move of his before the next words are read. */
 const ENGINE_MS = 20_000;
 /** After this many failures in a row the AI is left alone for a while: he does not wait for nothing each time. */
@@ -93,15 +97,18 @@ export function turnOf(l: Lesson, style: Style, fen: string, before = Infinity):
   const kind = openKind(l), t = testNow(l), tries = l.runs[l.i].tries;
   const open = (k: typeof kind): LessonTurn['open'] => (k === null || k === 'mind' || k === 'test' ? k : k === 'plan' ? 'show_plan' : k === 'fear' ? 'show_fear' : 'find');
   const took = tookOf(l);
+  // "One question would have caught all three:", and the page shows it below in its own colour
+  const caught = l.stage === 'end' ? ending(l).question : null;
   return {
     ply: m.ply, i: l.i + 1, of: l.moments.length, style, open: open(kind), ...(!kind && hiddenIn(l) ? { hidden: true } : {}), ...(l.asked ? { asked: l.asked } : {}),
-    talk: l.says.filter((s) => s.id < before).slice(-LINES).map(({ who, text }) => ({ who, text })), fen,
+    talk: l.says.filter((s) => s.id < before).slice(-LINES).map(({ id, who, text }) => ({ who, text: caught && id === l.told ? `${text} ${questionWords(caught)}` : text })), fen,
     ...(tries.length ? { tries } : {}), ...(kind === 'test' && t ? { test: { fen: t.fen, uci: t.uci, question: testQuestion(t) } } : {}),
     ...(took ? { before: { open: open(openKind(l.was!)), ...(l.was!.asked ? { asked: l.was!.asked } : {}), took } } : {}),
   };
 }
 
 export class LessonTalk {
+  /** What is still to be dealt with. Without words: the page asks for a reason that the board does not show. */
   private line: { words: string; id: number }[] = [];
   private running = false;
   private asking: AbortController | null = null;
@@ -130,6 +137,16 @@ export class LessonTalk {
     void this.run();
   }
 
+  /**
+   * The answer is out, and the board shows no reason why the better move is better: the coach's AI says what it sees there. He has
+   * asked nothing, so nothing is said when there is no AI, or when it finds no words.
+   */
+  reason(): void {
+    if (this.gone || !this.d.ai() || this.rests()) return;
+    this.line.push({ words: '', id: this.d.now().last ?? 0 });
+    void this.run();
+  }
+
   /** He leaves the lesson. */
   end(): void {
     this.gone = true;
@@ -148,6 +165,7 @@ export class LessonTalk {
         await this.settled();
         const next = this.line.shift();
         if (!next) break;
+        if (!next.words) { await this.consult('', Infinity, { reason: true }); continue; }
         n++;
         await this.handle(next.words, next.id, 0);
         // a move he named: the coach says what he thinks of it before anything goes on
@@ -165,12 +183,14 @@ export class LessonTalk {
     do await new Promise((r) => { setTimeout(r, 40); }); while (this.d.now().busy && !this.gone && Date.now() < end);
   }
 
+  /** The AI has just failed twice in a row: it is left alone for a while. */
+  private rests(): boolean { return this.failures >= TRIES && Date.now() - this.failedAt < REST_MS; }
+
   private async handle(words: string, id: number, again: number): Promise<void> {
     const l = this.d.now();
     const { sees, ...page } = this.d.page();
     const h = hear(words, earOf(l, sees));
-    const rests = this.failures >= TRIES && Date.now() - this.failedAt < REST_MS;
-    const ai = !!this.d.ai() && !rests && (!!momentNow(l) || !!l.live);
+    const ai = !!this.d.ai() && !this.rests() && (!!momentNow(l) || !!l.live);
     await this.carry(respond(h, words, l, this.d.words(), { ...page, ai, ...(ai ? {} : this.silent()) }), words, id, again, h);
   }
 
@@ -187,43 +207,63 @@ export class LessonTalk {
       else if ('answer' in x) d.answer(x.answer);
       else if ('showMe' in x) d.showMe();
       else if ('page' in x) d.press(x.page);
-      else if ('style' in x) this.restyle(x.style);
-      else if ('look' in x) await this.tryIt(x.look);
+      else if ('style' in x) this.restyle(x.style, x !== todo.at(-1));
+      else if ('look' in x) await this.tryIt(x.look, words, id, again, h);
       else if ('again' in x) { if (again < 2) await this.handle(x.again, id, again + 1); }
       else await this.ask(words, id, again, h);
     }
   }
 
-  private restyle(s: Style): void {
+  /** `more`: he asked something in the same breath, and that is answered next. */
+  private restyle(s: Style, more: boolean): void {
     const hello = this.d.now().stage === 'hello';
     this.d.setStyle(s);
     // before the first question the page greets him anew, in the new voice
-    if (!hello) this.d.act({ type: 'reply', text: this.d.words().talk.styleNow(), back: true });
+    if (!hello) this.d.act({ type: 'reply', text: this.d.words().talk.styleNow(), ...(more ? {} : { back: true }) });
   }
 
-  /** "What if I take back?": the engine looks, the coach says what comes of it, and the board shows it. */
-  private async tryIt({ fen, uci }: { fen: string; uci: string }): Promise<void> {
+  /** "What if I take back?": the engine looks, the coach says what comes of it, and the board shows it, with the moves that lead there. */
+  private async tryIt({ fen, uci, lead }: { fen: string; uci: string; lead?: Lead }, words: string, id: number, again: number, h: Hearing): Promise<void> {
     const { d } = this;
     const l = d.now(), m = momentNow(l), at = placeOf(l);
     if (!m) return;
     d.onBusy('look');
-    const t = await tryOut(fen, uci, m.color, d.look, NODES, lastMove(m, fen)).catch(() => undefined);
+    const t = await tryOut(fen, uci, m.color, d.look, NODES, lead ? lastOf(lead) : lastMove(m, fen)).catch(() => undefined);
     d.onBusy(null);
     if (this.gone || placeOf(d.now()) !== at) return;
     const { talk } = d.words();
     if (!t) return d.act({ type: 'reply', text: t === undefined ? talk.noLook() : talk.cantPlay() });
-    d.act({ type: 'reply', text: t.say });
-    d.show(fen, t.line);
+    // nothing is won or lost there: the AI can say what the difference is, the rules only that there is one
+    if (t.bare && words && !hiddenIn(l) && d.ai() && !this.rests()) {
+      const got = await this.consult(words, id);
+      if (got === 'gone' || got === 'said') return;
+      if (got) return this.doStep(got, words, id, again, h);
+    }
+    d.act({ type: 'reply', text: lead ? led(t.say, lead) : t.say });
+    d.show(lead?.fen ?? fen, [...(lead?.moves ?? []), ...t.line]);
   }
 
   private async ask(words: string, id: number, again: number, h: Hearing): Promise<void> {
+    const got = await this.consult(words, id);
+    if (got === 'gone') return;
+    // by the rules alone
+    if (!got) return this.carry(respond(h, words, this.d.now(), this.d.words(), { ...this.d.page(), ai: false, ...this.silent() }), words, id, again, h);
+    if (got !== 'said') return this.doStep(got, words, id, again, h);
+    // the question he has not answered yet comes back, in a line of its own
+    if (openKind(this.d.now())) this.d.act({ type: 'reply', text: '', back: true });
+  }
+
+  /**
+   * The coach's AI is asked, and what it says is said. A step: it understood what he wants, and that is still to be done. gone: he
+   * has gone on meanwhile. Null: there is no AI, it failed, or it had nothing to say. `reason`: the page asks, not he (LessonTurn).
+   */
+  private async consult(words: string, id: number, { reason }: { reason?: true } = {}): Promise<LessonStep | 'said' | 'gone' | null> {
     const { d } = this;
     const l = d.now(), at = placeOf(l);
     const ask = d.ai();
-    const turn = ask && turnOf(l, d.words().talk.style, d.page().fen, id);
-    /** By the rules alone. */
-    const alone = () => this.carry(respond(h, words, d.now(), d.words(), { ...d.page(), ai: false, ...this.silent() }), words, id, again, h);
-    if (!ask || (!turn && !l.live)) return alone();
+    const place = ask && turnOf(l, d.words().talk.style, d.page().fen, id);
+    const turn = place && reason ? { ...place, reason } : place;
+    if (!ask || (!turn && !l.live) || (reason && (!turn || turn.open || turn.hidden))) return null;
     this.hear(l.says);
     // the newest of what it has not heard; what is older than that is let go, and never comes later out of its order
     const unheard = turn ? [] : this.log.filter((s) => s.id < id && !this.known.has(s.id));
@@ -255,7 +295,7 @@ export class LessonTalk {
         d.show(e.action.startFen, e.action.moves.map((x) => x.uci));
       } else if (e.type === 'action' && e.action.type === 'draw') d.draw(e.action);
     };
-    const clock = setTimeout(() => { late = true; stop.abort(); }, AI_MS);
+    const clock = setTimeout(() => { late = true; stop.abort(); }, AI_MS[d.effort?.() ?? 'medium']);
     d.onBusy('think');
     try {
       await ask(words, turn, onEvent, stop.signal, news.map(({ who, text }) => ({ who, text })));
@@ -267,20 +307,19 @@ export class LessonTalk {
       this.asking = null;
       if (!this.gone) d.onBusy(null);
     }
-    if (gone()) return;
+    if (gone()) return 'gone';
     if (failed && !step && !said) {
+      // what he has not asked for cannot fail either
+      if (reason) return null;
       this.failures++;
       this.failedAt = Date.now();
       d.onProblem(failed);
-      return alone();
+      return null;
     }
     this.failures = 0;
     d.onProblem(null);
     if (!turn) for (const n of [...unheard.map((s) => s.id), id, ...own]) this.known.add(n);
-    if (step) return this.doStep(step, words, id, again, h);
-    if (!said) return alone();
-    // the question he has not answered yet comes back, in a line of its own
-    if (openKind(d.now())) d.act({ type: 'reply', text: '', back: true });
+    return step ?? (said ? 'said' : null);
   }
 
   private async doStep(step: LessonStep, words: string, id: number, again: number, h: Hearing): Promise<void> {

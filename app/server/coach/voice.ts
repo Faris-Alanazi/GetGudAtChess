@@ -1,8 +1,8 @@
 // The coach's voice through ElevenLabs (plain fetch, key sent only as the xi-api-key header).
+import { LISTEN_RATES } from '../../src/coach/protocol';
 import { getKey } from './env';
 
 const BASE = 'https://api.elevenlabs.io';
-export const STT_MODEL = 'scribe_v2';
 
 function key(): string {
   const k = getKey('ELEVENLABS_API_KEY');
@@ -24,7 +24,9 @@ async function failure(res: Response, what: string): Promise<VoiceError> {
   } catch {
     /* no body */
   }
-  if (res.status === 401) return new VoiceError(401, 'The ElevenLabs key was not accepted.');
+  if (res.status === 401 || res.status === 403) {
+    return new VoiceError(401, /permission/i.test(detail) ? `Your ElevenLabs key may not do this (${what.toLowerCase()}). Give the key that right at elevenlabs.io, under API keys.` : 'The ElevenLabs key was not accepted.');
+  }
   return new VoiceError(res.status >= 500 ? 502 : res.status, `${what} failed (${res.status})${detail ? `: ${String(detail).slice(0, 200)}` : ''}.`);
 }
 
@@ -149,18 +151,26 @@ export async function speak(text: string, voiceId: string): Promise<Response> {
   return res;
 }
 
-/** Speech to text: recorded audio in, words out. */
-export async function transcribe(audio: Buffer, mime: string): Promise<string> {
-  if (audio.length < 200) throw new VoiceError(400, 'The recording is empty.');
-  if (audio.length > 15 * 1024 * 1024) throw new VoiceError(400, 'The recording is too long.');
-  const type = /^audio\/[a-z0-9.+-]+/i.exec(mime)?.[0] ?? 'audio/webm';
-  const ext = type.includes('mpeg') || type.includes('mp3') ? 'mp3' : type.includes('ogg') ? 'ogg' : type.includes('wav') ? 'wav' : type.includes('mp4') ? 'm4a' : 'webm';
-  const form = new FormData();
-  form.append('model_id', STT_MODEL);
-  form.append('tag_audio_events', 'false');
-  form.append('file', new Blob([new Uint8Array(audio)], { type }), `speech.${ext}`);
-  const res = await fetch(`${BASE}/v1/speech-to-text`, { method: 'POST', headers: { 'xi-api-key': key() }, body: form });
+/** A word that sounds like one of these is written as this one. */
+const CHESS_WORDS = ['send', 'knight', 'bishop', 'rook', 'queen', 'king', 'pawn', 'castle', 'checkmate', 'en passant', 'e4', 'd4', 'e5', 'd5', 'c4', 'f5', 'f6', 'g4', 'h7'];
+
+/**
+ * Where the page sends what he says, and gets the words back while he still talks. The address holds a pass that opens one line,
+ * once, within a quarter of an hour: the key itself stays here. The page decides where a piece ends (`manual`), never the service.
+ */
+export async function listenAt(rate: number): Promise<string> {
+  if (!LISTEN_RATES.includes(rate)) throw new VoiceError(400, 'The sound of this microphone does not fit the listening service.');
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}/v1/single-use-token/realtime_scribe`, { method: 'POST', headers: { 'xi-api-key': key() } });
+  } catch (e) {
+    if (e instanceof VoiceError) throw e;
+    throw new VoiceError(502, 'Could not reach the listening service. Is the internet on?');
+  }
   if (!res.ok) throw await failure(res, 'Listening');
-  const j = (await res.json()) as { text?: string };
-  return (j.text ?? '').trim();
+  const { token } = (await res.json()) as { token?: string };
+  if (!token) throw new VoiceError(502, 'The listening service gave no pass.');
+  const q = new URLSearchParams({ model_id: 'scribe_v2_realtime', token, audio_format: `pcm_${rate}`, commit_strategy: 'manual', no_verbatim: 'true', language_code: 'en' });
+  for (const w of CHESS_WORDS) q.append('keyterms', w);
+  return `${BASE.replace('https:', 'wss:')}/v1/speech-to-text/realtime?${q}`;
 }

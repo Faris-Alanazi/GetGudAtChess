@@ -3,8 +3,9 @@
 // changed. So a talk is only ever added to, and thinking that no longer fits what stands before it (an old talk, a handbook
 // that has changed since) is left out instead of breaking the talk.
 import Anthropic from '@anthropic-ai/sdk';
+import type { Effort } from '../../src/coach/protocol';
 import { getKey } from './env';
-import { olderModel } from './models';
+import { ROOM, bestEffort, olderModel } from './models';
 
 export type Params = Anthropic.Beta.Messages.MessageCreateParamsStreaming;
 export type Reply = Anthropic.Beta.BetaMessage;
@@ -12,7 +13,6 @@ export type Sent = Anthropic.Beta.BetaMessageParam;
 export type Part = Anthropic.Beta.BetaContentBlockParam;
 export type SystemPart = Anthropic.Beta.BetaTextBlockParam;
 export type ToolDef = Anthropic.Beta.BetaTool;
-export type Effort = 'low' | 'medium' | 'high';
 
 /** One streamed model call. `onText` gets the words as they come; `onBlockEnd` fires when a piece of text is complete. */
 export type StreamFn = (params: Params, onText: (delta: string) => void, onBlockEnd: () => void) => Promise<Reply>;
@@ -80,10 +80,16 @@ export function requestFor(model: string, a: Ask): Params {
   };
 }
 
-/** Who answers in a talk: the model he chose, or its older version when his account may not use it. */
+/** Who answers in a talk: the model he chose, or its older version when his account may not use it, and how long it thinks. */
 export interface Speaker {
   model: string;
   modelInstead?: { asked: string; used: string };
+  effort?: Effort;
+}
+
+/** For an answer in a talk: he thinks as long as was chosen in Settings, and has the room for it. */
+export function thinks({ model, effort = bestEffort(model) }: Speaker): Pick<Ask, 'effort' | 'maxTokens'> {
+  return { effort, maxTokens: ROOM[effort] };
 }
 
 /** Before every message: his choice in Settings, unless this talk has found out that he may not use it. */

@@ -2,13 +2,13 @@
 // practise. Everything is checked first and only then sent to the page.
 import { Chess, type Square } from 'chess.js';
 import type { Drill } from '../../src/contracts/types';
-import { DRILL_ACCEPT_WITHIN, ENGINE, MISTAKE_LOSS } from '../../src/contracts/config';
+import { DRILL_ACCEPT_WITHIN, MISTAKE_LOSS } from '../../src/contracts/config';
 import { mateInOneMoves, nullMoveFen, winningCaptures } from '../../src/core/board';
 import { detectTags } from '../../src/core/tags';
 import { notationToWords, type Brush } from '../../src/coach/protocol';
 import { describePosition, isSquare, normSan, playLine, playMove, uciLineToSan, validFen } from './check';
 import { drills, save } from './data';
-import { evaluateMoveCore, threatsFor } from './positionTools';
+import { evaluateMoveCore, lookAt, threatsFor } from './positionTools';
 import { Refusal, SIDE, act, fenAt, intArg, moveWords, plyCount, r1, setView, shownFen, strArg, type Input, type ToolCtx } from './toolKit';
 
 const BRUSHES: Brush[] = ['green', 'red', 'blue', 'yellow'];
@@ -113,7 +113,7 @@ export async function askQuestion(ctx: ToolCtx, input: Input) {
   const question = notationToWords(strArg(input, 'question', 200)!);
   const fen = shownFen(ctx);
   if (kind === 'best_move') {
-    const lines = await ctx.engine.analyse(fen, ENGINE.exploreNodes, 3);
+    const lines = await lookAt(ctx.engine, fen);
     if (!lines.length) throw new Refusal('There are no legal moves in this position.');
     const accepted = lines.filter((l) => l.win >= lines[0].win - DRILL_ACCEPT_WITHIN).map((l) => l.uci);
     act(ctx, { type: 'question', kind, question, fen, acceptedUci: accepted, answerSan: lines[0].san });
@@ -149,7 +149,7 @@ export async function saveDrill(ctx: ToolCtx, input: Input) {
   } else {
     fen = shownFen(ctx);
   }
-  const lines = await ctx.engine.analyse(fen, ENGINE.exploreNodes, 2);
+  const lines = await lookAt(ctx.engine, fen);
   if (!lines.length) throw new Refusal('There are no legal moves in this position.');
   const gap = lines.length > 1 ? lines[0].win - lines[1].win : 100;
   if (gap < MISTAKE_LOSS) {

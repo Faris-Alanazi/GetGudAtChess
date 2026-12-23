@@ -1,12 +1,13 @@
 // "Show me a fork I missed", "what was my worst mistake this week": his costly moves over all his games, with the checked reason
 // of each. It looks at the games his evaluation counts, as every number of the Progress page does.
 import type Anthropic from '@anthropic-ai/sdk';
+import { Chess, type Square } from 'chess.js';
 import type { GameRecord, LedgerEvent, MoveRecord } from '../../src/contracts/types';
 import { whyLost } from '../../src/eval/losses';
-import { SPOTS, SPOT_ORDER, countedGames, recentGames, spotCoachLabel } from '../../src/eval/spots';
+import { SPOTS, SPOT_ORDER, countedGames, recentGames, spotCoachLabel, spotsWaiting } from '../../src/eval/spots';
 import { LEAK_NAMES } from '../../src/eval/names';
 import { RESULT_WORD, dayWords, stepIn, type Saved } from './findGames';
-import { boolArg, dayArg, intArg, moveWords, oneOf, r1, whyLines, type Input } from './toolKit';
+import { boolArg, dayArg, intArg, moveWords, oneOf, r1, stillCounting, whyLines, type Input } from './toolKit';
 
 export const MISTAKE_ORDERS = ['newest', 'costliest'] as const;
 export const MISTAKE_SPEEDS = ['blitz', 'rapid'] as const;
@@ -30,8 +31,15 @@ export const FIND_MISTAKES: Anthropic.Beta.BetaTool = {
   },
 };
 
-/** What kind of mistake it was, in the words of the player file. */
-export const kindName = (e: Pick<LedgerEvent, 'spot' | 'cause'>): string => (e.spot ? spotCoachLabel(e.spot) : LEAK_NAMES[e.cause].name);
+/** What the best move would have taken there was a pawn. */
+const aPawn = (e: Pick<LedgerEvent, 'bestUci' | 'fenBefore'>): boolean => !!e.bestUci && new Chess(e.fenBefore).get(e.bestUci.slice(2, 4) as Square)?.type === 'p';
+
+/** What kind of mistake it was, in the words of the player file. "A free piece" of one certain move that was a pawn is called a pawn. */
+export function kindName(e: Pick<LedgerEvent, 'spot' | 'cause' | 'bestUci' | 'fenBefore'>): string {
+  if (!e.spot) return LEAK_NAMES[e.cause].name;
+  const name = spotCoachLabel(e.spot);
+  return e.spot === 'chance.free_piece' && aPawn(e) ? name.replace('a free piece', 'a free pawn') : name;
+}
 
 /** The reason on the board, in checked steps, for a costly move of his. */
 export const wentWrong = (m: MoveRecord, e?: LedgerEvent) => whyLines({
@@ -58,6 +66,7 @@ export function findMistakes(d: Saved, input: Input, open?: string) {
   hits.sort((x, y) => (order === 'costliest' ? y.e.cost - x.e.cost : 0) || y.g.playedAt - x.g.playedAt || y.e.cost - x.e.cost);
   return {
     looked_at: `his ${from === undefined ? 'latest ' : ''}${looked.length} ${speed === 'all' ? 'blitz and rapid' : speed} games${from === undefined ? '' : ` since ${String(input.from)}`}`,
+    ...stillCounting(spotsWaiting(games, analyses)),
     found: hits.length, in_games: new Set(hits.map((h) => h.g.id)).size, order,
     mistakes: hits.slice(0, limit).map(({ g, e }) => {
       const a = analyses[g.id];

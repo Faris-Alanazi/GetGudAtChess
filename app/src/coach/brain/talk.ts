@@ -194,8 +194,8 @@ const SAID_FORGOT: Lines<object> = {
 };
 /** He can't show the move he meant. */
 const NOT_SURE = all<object>('That\'s fine. Let\'s look at the position.');
-/** The move he showed cannot be played there. */
-const CANT_PLAY = all<object>('That move isn\'t possible here. Try another one.');
+/** The move he showed cannot be played there. `why`: what forbids it, when the board shows it (core/cantPlay.ts). */
+const CANT_PLAY: Lines<{ why?: string }> = all(({ why }) => (why ? `${why} Try another one.` : 'That move isn\'t possible here. Try another one.'));
 /** The engine did not answer: nothing is said about his move. */
 const NO_ENGINE = all<object>('I couldn\'t check that one, the engine didn\'t answer. Play it again.');
 /** The same for "what if I play…?". */
@@ -245,7 +245,7 @@ const ENOUGH: Lines<object> = all('Three tries are enough. Look.');
 
 interface Hint { piece?: string; square: string; whose: 'mine' | 'theirs'; moves: boolean }
 const HINT: Lines<Hint> = all(
-  ({ piece, square, whose, moves }) => (moves ? `A hint: the piece on ${square} moves.` : `A hint: look at ${whose === 'mine' ? 'your' : 'their'} ${piece ?? 'piece'} on ${square}.`),
+  ({ piece, square, whose, moves }) => (moves ? `A hint: ${piece ? `your ${piece}` : 'the piece'} on ${square} moves.` : `A hint: look at ${whose === 'mine' ? 'your' : 'their'} ${piece ?? 'piece'} on ${square}.`),
 );
 
 // ---------- how often ----------
@@ -257,7 +257,11 @@ const nth = (n: number): string => ORDER[n - 1] ?? 'umpteenth';
 const HABIT: Lines<HabitFacts> = {
   gentle: [(h) => habitWords(h) ?? null],
   straight: [(h) => habitWords(h) ?? null],
-  roast: [(h) => (h.again ? `${capital(nth(h.again + 1))} time in one game. You're consistent, I'll give you that.` : h.n >= 10 ? `${h.n} times in your last ${h.games} games. At this point it's an opening.` : habitWords(h))],
+  roast: [
+    (h) => (h.again ? `${capital(nth(h.again + 1))} time in one game. You're consistent, I'll give you that.` : h.n >= 10 ? `${h.n} times in your last ${h.games} games. At this point it's an opening.` : habitWords(h)),
+    (h) => (h.again ? `The ${nth(h.again + 1)} one of these in one game. Do they come in a box?` : h.n >= 10 ? `${h.n} times in your last ${h.games} games. Other people collect stamps.` : null),
+    (h) => (h.again ? `That's the ${nth(h.again + 1)} time in this game. Your opponent sends flowers.` : h.n >= 10 ? `${h.n} of these in your last ${h.games} games.${h.first ? ' Nothing costs you more, not even your internet.' : ' I stopped being surprised.'}` : null),
+  ],
 };
 function habitWords(h: HabitFacts): string | null {
   if (h.again) return `That's the ${nth(h.again + 1)} time in this game.`;
@@ -328,8 +332,9 @@ const WHICH: Lines<object> = all('That fits more than one move. Which one do you
 const WHICH_PIECE: Lines<object> = all('That could be many moves. Which piece, and where to?');
 /** What the coach thinks he heard, on a button below. */
 const MEAN: Lines<object> = all('Let me check that I got you. Do you mean this?', 'Do you mean this?');
-/** Only the piece, not where it goes. `yes`: it is the piece that moves in the answer. */
-const PIECE: Lines<{ piece: string; yes: boolean }> = all(({ piece, yes }) => `The ${piece}${yes ? ', yes' : ''}. Where does it go?`);
+/** Only the piece, not where it goes. `is`: whether it is the one that moves in the answer. `square`: where it stands, when he named one of several. */
+const PIECE: Lines<{ piece: string; is: 'yes' | 'no' | 'open'; square?: string }> = all(({ piece, is, square }) =>
+  (is === 'no' ? `Not the ${piece}${square ? ` on ${square}. I have another one in mind.` : '. I have another piece in mind.'}` : `The ${piece}${is === 'yes' ? ', yes' : ''}. Where does it go?`));
 const NO_SUCH: Record<'check' | 'mate', Lines<object>> = {
   mate: all('There is no checkmate in one move here.'),
   check: all('There is no such check here.'),
@@ -602,17 +607,24 @@ export const ALL_LINES = BOOK;
 export interface Memory { read(): Record<string, string>; write(m: Record<string, string>): void }
 export const noMemory = (): Memory => { let m: Record<string, string> = {}; return { read: () => m, write: (x) => { m = x; } }; };
 
-/** The next line of a kind: the one after the last one said, never the same twice in a row while there is another. */
-export function nextLine(lines: readonly string[], kind: string, memory: Memory): string | null {
-  if (!lines.length) return null;
+/**
+ * The next line of a kind: the one after the last one said, never the same twice in a row while there is another. Null: a line
+ * that does not fit now. It is remembered by its place ("#2 the words"): with a move or a number in it, its words are new every
+ * time, and by them alone the first joke would come again and again.
+ */
+export function nextLine(lines: readonly (string | null)[], kind: string, memory: Memory): string | null {
   const said = memory.read();
-  const at = lines.indexOf(said[kind] ?? '');
-  const line = lines[(at + 1) % lines.length];
-  memory.write({ ...said, [kind]: line });
-  return line;
+  const known = /^#(\d+) ([^]*)$/.exec(said[kind] ?? '');
+  const words = known ? known[2] : said[kind] ?? '';
+  const last = known ? Number(known[1]) : lines.indexOf(words);
+  const order = lines.map((_, k) => (last + 1 + k) % lines.length).filter((k) => lines[k]);
+  const at = order.find((k) => lines[k] !== words) ?? order[0];
+  if (at === undefined) return null;
+  memory.write({ ...said, [kind]: `#${at} ${lines[at]}` });
+  return lines[at];
 }
 
-const filled = <F>(lines: Lines<F>, style: Style, facts: F): string[] => lines[style].map((l) => (typeof l === 'string' ? l : l(facts))).filter((s): s is string => !!s);
+const filled = <F>(lines: Lines<F>, style: Style, facts: F): (string | null)[] => lines[style].map((l) => (typeof l === 'string' ? l : l(facts)));
 
 /** The coach's voice for one style. */
 export function talker(style: Style, memory: Memory) {
@@ -631,7 +643,7 @@ export function talker(style: Style, memory: Memory) {
     saidNone: () => say('none', SAID_NONE, {}),
     saidForgot: () => say('forgot', SAID_FORGOT, {}),
     notSure: () => say('notSure', NOT_SURE, {}),
-    cantPlay: () => say('cantPlay', CANT_PLAY, {}),
+    cantPlay: (why?: string) => say('cantPlay', CANT_PLAY, { ...(why ? { why } : {}) }),
     noEngine: () => say('noEngine', NO_ENGINE, {}),
     noLook: () => say('noLook', NO_LOOK, {}),
     nothing: () => say('nothing', NOTHING, {}),
@@ -668,7 +680,7 @@ export function talker(style: Style, memory: Memory) {
     which: () => say('which', WHICH, {}),
     whichPiece: () => say('whichPiece', WHICH_PIECE, {}),
     mean: () => say('mean', MEAN, {}),
-    piece: (piece: string, yes: boolean) => say('piece', PIECE, { piece, yes }),
+    piece: (piece: string, is: 'yes' | 'no' | 'open', square?: string) => say('piece', PIECE, { piece, is, ...(square ? { square } : {}) }),
     noSuch: (what: 'check' | 'mate') => say(`noSuch:${what}`, NO_SUCH[what], {}),
     firstYou: () => say('firstYou', FIRST_YOU, {}),
     notYet: () => say('notYet', NOT_YET, {}),

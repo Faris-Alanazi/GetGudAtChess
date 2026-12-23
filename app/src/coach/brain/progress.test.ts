@@ -255,7 +255,7 @@ describe('"What am I good at?"', () => {
   });
   it('earns no praise when nothing stands out', () => {
     expect(says('good')).toEqual(['Nothing stands out yet. You play most parts of the game like the players you face.', 'That is normal: chess.com gives you players of your own strength.']);
-    expect(says('good', { parts: parts({ compared: false }) })).toEqual(['I am still comparing you with the players you face.', 'Ask me again in a minute.']);
+    expect(says('good', { parts: parts({ compared: false }) })).toEqual(['I am still comparing you with the players you face.', 'Ask me again in a few minutes.']);
     expect(says('good', { parts: parts({ games: 5, rest: PARTS.map((p) => part(p.id, 'unknown')) }) })).toEqual(['Too few games to say yet.', 'Ask me again when the engine has analysed more of them.']);
   });
 });

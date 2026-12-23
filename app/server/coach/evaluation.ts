@@ -18,6 +18,7 @@ import type { RushRun } from '../../src/rush/types';
 import type { TrainerAnswer } from '../../src/trainer/types';
 import { dayOf, type Saved } from './findGames';
 import { findMistakes } from './findMistakes';
+import { stillCounting } from './toolKit';
 
 export const EVALUATION_SPEEDS = ['all', 'blitz', 'rapid'] as const satisfies readonly ProfileSpeed[];
 
@@ -120,7 +121,7 @@ export function evaluationOf(d: Saved & Trained, speed: ProfileSpeed) {
     about: `his ${gamesOf(speed)}`,
     note: 'In the sentences "you" is the player and "they" are the players he faced, in the same games. A gap or a change is only named when it is bigger than luck can make it. A likely range holds 8 times in 10.',
     games_analysed: parts.games,
-    ...(waiting ? { games_still_being_counted: waiting } : {}),
+    ...stillCounting(waiting),
     ...(parts.games ? { average_game: averageGame(parts.whole) } : {}),
     ...whyHeLoses(lost),
     costliest_mistakes: parts.costs.map((c) => costOut(c, recent)),

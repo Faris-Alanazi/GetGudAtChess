@@ -1,6 +1,7 @@
 // What his buttons do, said in words: "give me a hint", "show me", "skip it", "say that again", "wait". And how he wants to
 // be talked to, and small talk. All of it reads `plain` words (words.ts).
 import type { Style } from '../talk';
+import { opensAsking } from './words';
 import type { Do, Ear, GameDo, Part, Social } from './types';
 
 const OK = '(ok|okay|alright|all right|yes|yeah|yep|sure|fine|good|great|cool|right|well|so|and|now|no|nope|please|coach|sorry|then|hmm+|um|uh|oh|ah|hey|come on|just|maybe|can you|could you|can we|could we|lets|i want to|i want you to|i would like to|id like to|im ready|ready)';
@@ -14,7 +15,7 @@ const WHOLE: [Do, RegExp][] = [
   ['hint', whole('(give me )?(a |another |some |one |the )?(more )?(little |small |tiny )?(hint|clue|tip)s?|help( me)?( a (bit|little))?|i need (a |some )?(hint|help|clue|tip)|(tell me )?which piece( is it)?|i could use a hint|a hint would (be nice|help)|whats the hint')],
   ['wait', whole('(wait )*wait( (a|one) (second|sec|moment|minute|bit))?|hold on|(give me |just )?(a|one|1) (second|sec|moment|minute|min)|give me (some )?time|let me (think|see|look|check)( about (it|this|that))?( (for )?(a|one) (second|sec|moment|minute))?|i want to see this first|im (still )?thinking|thinking|(hold on )?i need (a|one|some|more) (second|moment|minute|time)( to think)?|h+m+|u+h*m*|e+h+m*|mmm*|not yet|im not ready|let me have a look|patience')],
   ['show', whole('(show|tell|give) (it|me|me it|it to me|me the (answer|move|solution)|the (answer|move|solution))|play it( for me)?|(just )?tell me yes or no|show me( the)?( right)?( (answer|move|solution))?|(the |whats the |what is the )?(answer|solution)|i give up|give up|i surrender|i resign|put it (there|on the board|up)|say it|you (say|tell|show)( it| me)?|what (is|was) it|do it for me|you do it|i dont see it (show|tell) me|spoil it|reveal( it)?')],
-  ['skip', whole('skip( (it|this|that|this one|that one|this question|the question))?|pass|not (this|that) one|leave (it|this|that)( (one|out|one out))?|next (one|question|moment|position)|the next one|i dont want to (talk about|say|answer|do) (it|this|that)( one)?|(another|different|other) one|i dont want to talk about (it|this)( one)?|boring( (one|position|question))?')],
+  ['skip', whole('skip( (it|this|that|this one|that one|this question|the question))?|pass|not (this|that) one|leave (it|this|that)( (one|out|one out))?|((show|give) me |go to |on to |lets (see|do|have) |take me to )?(the |my )?next (one|question|moment|position|mistake|error|blunder)|i dont want to (talk about|say|answer|do) (it|this|that)( one)?|(another|different|other) one|i dont want to talk about (it|this)( one)?|boring( (one|position|question))?')],
   ['next', whole('next|go on|continue|carry on|keep going|move on|go ahead|proceed|forward|whatever( go on)?|lets go( on)?|go|onwards?|next step|what(s| is)? next|and then|next please|(go|move) (on )?to the next( one| moment| question| position)?|(thats )?enough (for|of|with|about) (this|that)( one)?')],
   ['repeat', whole('(can you |could you )?(repeat|say)( (it|that|this|the question|the last thing))?( again| once more| one more time)?|again|once more|one more time|come again|pardon( me)?|sorry( what)?|excuse me|what|huh|what did you (say|ask)|what (was|is) (the|your) question|what do you (mean|want( from me)?|want to know( exactly)?)|i dont get it|i (dont|didnt) (understand|get|hear)( (it|that|you|the question))?|(in|with) other words|say it differently|slower|more slowly|explain the question|rephrase( it| that)?')],
 ];
@@ -47,8 +48,11 @@ const DONE: [Do, RegExp][] = [
 ];
 /** In a game that is being played: his move goes back, it stays, or he has had enough. The first two are the buttons of a stop. */
 const TAKE = "(i |ill |i will |i want to |i would like to |id like to |lets |let me |can i |could i |may i |please )*";
+/** "Give me my knight back", "can I have my queen back": the move goes back, and the piece with it. */
+const PIECE = '(pawn|knight|bishop|rook|queen|king|piece|move)';
+const RETURN = `(${TAKE}(have|get)|give me|gimme|i want|i need|put) ((my|the|that) ${PIECE} back|back (my|the|that) ${PIECE})( again)?|(give|put) (it|that) back`;
 const GAME: [GameDo, RegExp][] = [
-  ['takeBack', whole(`${TAKE}take (it|that|this|the move|that move|this move|my (last )?move) back|${TAKE}take back( (it|that|this|the move|that move|this move|my (last )?move|one( move)?))?|${TAKE}undo( (it|that|this|the move|that move|my (last )?move))?|(go |one move |a move )?back|go back one( move)?|${TAKE}(try|play|do|find) ((it|that) again|another( (one|move))?|something else|a (different|better|new)( (one|move))?)|another move|${TAKE}(redo|change|rethink) (it|that|my move)|take ?back`)],
+  ['takeBack', whole(`${TAKE}take (it|that|this|the move|that move|this move|my (last )?move) back|${TAKE}take back( (it|that|this|the move|that move|this move|my (last )?move|one( move)?))?|${TAKE}undo( (it|that|this|the move|that move|my (last )?move))?|(go |one move |a move )?back|go back one( move)?|${TAKE}(try|play|do|find) ((it|that) again|another( (one|move))?|something else|a (different|better|new)( (one|move))?)|another move|${TAKE}(redo|change|rethink) (it|that|my move)|take ?back|${RETURN}`)],
   ['keep', whole(`${TAKE}keep (it|that|this|my move|the move|that move|this move)( like (that|this)| as it is| anyway)?|keep|${TAKE}(play|move) on( anyway)?|${TAKE}play (it|that) anyway|${TAKE}(stay|stick) with (it|that|my move)|${TAKE}(leave|let) it( (be|stand|like (that|this)|there|as it is))?|(i )?(dont|do not) (want to )?take it back|no take ?back|let (the bot|him|it|them) play|its (fine|ok|okay) (like that|like this|as it is)`)],
   ['resign', whole(`${TAKE}resign( (the|this|my) game| now)?|${TAKE}(give up|quit|end|stop) (the|this|my) game`)],
 ];
@@ -61,13 +65,18 @@ export function gameCommandIn(t: string, stopped: boolean): GameDo | null {
 
 const START = whole('start|begin|lets (start|begin|do (it|this)|go|see)|im ready|ready|go|show me|shoot|yes|ok(ay)?|sure|first (one|moment)');
 
+/** "Got it, next", "makes sense, go on", "thanks, test me": he has understood it, and says what he wants now. */
+const SEEN = /^((ah+|oh+|ok|okay|yes|yeah|and|so|great|perfect|nice|cool|wow|damn|lol|haha|thanks|thank you|clear|understood|noted|got it|i (now )?(see|get|understand|got)( (it|that|this))?|(that|it) helps|(that |it )?makes sense|fair enough|good to know|interesting|good point|true|right)( (coach|now))* )+/;
+
 /** All of what he said is one of these. */
 export function commandIn(t: string, stage: Ear['stage']): Do | null {
   if (/^no (clue|idea|hint)$/.test(t)) return null;
   if (stage === 'why' || stage === 'end') for (const [what, re] of DONE) if (re.test(t)) return what;
   if (stage === 'hello' && START.test(t)) return 'start';
   for (const [what, re] of WHOLE) if (re.test(t)) return what;
-  return null;
+  const rest = t.replace(SEEN, '');
+  const then = rest && rest !== t ? commandIn(rest, stage) : null;
+  return then === 'repeat' || then === 'start' ? null : then;
 }
 
 /** A longer sentence that begins or ends with one: "I don't see it, put it on the board", "…, hmm, wait a second". */
@@ -93,6 +102,22 @@ const STYLES: [Style, RegExp][] = [
   ['straight', /\b((be|talk|speak) (more )?(honest|direct|directly|straight|serious|shorter|short|normal|normally)|(say|tell) (it|me) (directly|straight)|no (more )?jokes|stop (the )?jok(es|ing)|just the facts|get to the point|less talking|keep it short|without (the )?jokes|straight please)\b|^(straight|direct|directly|shorter|serious|seriously)$/],
 ];
 export const styleIn = (t: string): Style | null => STYLES.find(([, re]) => re.test(t))?.[0] ?? null;
+/** "Be honest, how bad was it?" asks for the truth, not for another tone. */
+const HONEST = /^((so|and|but|ok|okay|please|just|now|coach) )*(be|tell me) (really |completely |totally |brutally )?(honest|honestly)( with me)?( (please|coach|now))*$/;
+/** "Roast me, how am I doing?", "how was that, no jokes": what he asks beside the tone he wants. `only`: the question alone counts. */
+export function askedBeside(t: string): { rest: string; only: boolean } | null {
+  const words = t.split(' ');
+  const cut = (k: number): [string, string] => [words.slice(0, k).join(' '), words.slice(k).join(' ')];
+  for (let k = 2; k <= words.length - 2; k++) {
+    const [a, b] = cut(k);
+    if (styleIn(a) && !styleIn(b) && opensAsking(b)) return { rest: b, only: HONEST.test(a) };
+  }
+  for (let k = words.length - 2; k >= 2; k--) {
+    const [a, b] = cut(k);
+    if (styleIn(b) && !styleIn(a) && opensAsking(a)) return { rest: a, only: HONEST.test(b) };
+  }
+  return null;
+}
 
 const SOCIAL: [Social, RegExp][] = [
   ['thanks', /^(ok |okay |great |wow |nice |good |perfect |cool )*(thanks?|thank you|thx|ty|cheers|much appreciated|appreciate it)( (you|coach|man|mate|a lot|so much|very much|for (that|this|the help)|that( one)? (helped|helps)))*$/],

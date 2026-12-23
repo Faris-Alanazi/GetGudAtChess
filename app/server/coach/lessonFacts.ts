@@ -5,9 +5,10 @@ import type { GameAnalysis } from '../../src/contracts/types';
 import type { LessonMind, LessonTurn } from '../../src/coach/protocol';
 import { askBoard, fearBoard, planBoard, writeMove } from '../../src/coach/brain/judge';
 import type { MoveBoard } from '../../src/coach/brain/hear/moves';
-import { sceneWords } from '../../src/coach/brain/lesson';
+import { questionOf, sceneWords } from '../../src/coach/brain/lesson';
 import { allMoments, momentInPlay, momentOf, type LessonMoment } from '../../src/coach/brain/moments';
 import { NAME, chanceWords, clockWords, seconds } from '../../src/coach/brain/scene';
+import { questionWords } from '../../src/framework/lines';
 import { isStyle } from '../../src/coach/brain/talk';
 import { Chess } from 'chess.js';
 import { describePosition, playMove, uciLineToSan, validFen } from './check';
@@ -45,7 +46,7 @@ export function readTurn(raw: unknown): LessonTurn {
   const tries = Array.isArray(t.tries) ? t.tries.filter((u): u is string => typeof u === 'string' && UCI.test(u)).slice(-TRIES) : [];
   return {
     ply: t.ply as number, i: whole(t.i, 20), of: whole(t.of, 20), style: isStyle(t.style) ? t.style : 'straight', open,
-    ...(t.hidden === true && open === null ? { hidden: true } : {}),
+    ...(open !== null ? {} : t.hidden === true ? { hidden: true } : t.reason === true ? { reason: true } : {}),
     ...(text(t.asked) ? { asked: text(t.asked) } : {}),
     talk: readSaid(t.talk).slice(-TALK_LINES), fen: t.fen as string,
     ...(tries.length ? { tries } : {}), ...(open === 'test' ? { test } : {}), ...(before ? { before } : {}),
@@ -138,7 +139,7 @@ function movesOn(fen: string): string {
 
 // ---------- what fits now ----------
 
-export type Do = 'answer' | 'which' | 'hint' | 'show' | 'skip' | 'next' | 'test' | 'more' | 'repeat' | 'wait' | 'back' | 'style';
+export type Do = 'answer' | 'which' | 'hint' | 'show' | 'skip' | 'next' | 'test' | 'more' | 'repeat' | 'wait' | 'back' | 'style' | 'takeBack' | 'keep';
 const MOVE_STEPS: readonly Do[] = ['answer', 'which', 'skip', 'show', 'wait', 'repeat', 'style'];
 const FITS: Record<Asked | 'out', readonly Do[]> = {
   mind: ['answer', 'skip', 'show', 'wait', 'repeat', 'style'],
@@ -149,9 +150,10 @@ const FITS: Record<Asked | 'out', readonly Do[]> = {
   soon: ['next', 'show', 'wait', 'repeat', 'style'],
   out: ['next', 'test', 'more', 'show', 'wait', 'repeat', 'style'],
 };
-/** In a game that is still going on there is one question, and he goes on with the buttons under the board. */
+/** In a game that is still going on there is one question, and he goes on by taking his move back or keeping it. */
 const LIVE_OUT: readonly Do[] = ['show', 'wait', 'repeat', 'style'];
-export const stepsFor = (x: Pick<Scene, 'open' | 'live' | 'turn'>): Do[] => [...(x.open === null && x.live ? LIVE_OUT : FITS[x.open ?? 'out']), ...(x.turn.before ? ['back' as const] : [])];
+const HIS_MOVE: readonly Do[] = ['takeBack', 'keep'];
+export const stepsFor = (x: Pick<Scene, 'open' | 'live' | 'turn'>): Do[] => [...(x.open === null && x.live ? LIVE_OUT : FITS[x.open ?? 'out']), ...(x.live ? HIS_MOVE : []), ...(x.turn.before ? ['back' as const] : [])];
 
 // ---------- what the coach is told ----------
 
@@ -198,6 +200,13 @@ function namedOn(x: Scene): string[] {
 
 const spokenSoFar = (t: LessonTurn): string => (t.talk.length ? block('Said so far about this moment', ...t.talk.map((l) => `${l.who === 'you' ? 'Player' : 'You'}: ${l.text}`)) : '');
 const fits = (x: Scene): string => `[Steps that fit now] ${stepsFor(x).join(', ')}.`;
+/** His words; or, when he has asked nothing and the board shows no reason, what the page asks for him. */
+function asked({ m, turn }: Scene, words: string): string {
+  if (!turn.reason) return `[The player says]\n${words}`;
+  return block('The app asks, the player has said nothing',
+    `The page could only tell the player that the engine rates ${writeMove(m.fenBefore, m.best.uci)} higher than ${writeMove(m.fenBefore, m.uci)}. That is no reason. Give the real one, in two or three short sentences: what the better move does on this board, and what the played move lets the opponent do.`,
+    'Name the pieces and squares the player can see. The lines above show what follows; check with a tool what they leave open. One idea, the biggest one. If it is only a small thing, say so.');
+}
 const joined = (...parts: string[]): string => parts.filter(Boolean).join('\n\n');
 
 /** While a question is open: what he sees, what can be named, and his words. The answer is not in it. */
@@ -232,14 +241,15 @@ export function outMessage(x: Scene, words: string, stop?: Stop | null): string 
       answer.length > 0 && `Their best answer and what follows: ${answer.join(' ')}.`,
       !stop && betterLine(m),
       `Before the move: ${chanceWords(m.winBefore)}. After it: ${chanceWords(m.winAfter)}.${m.decided ? ' This move decided the game.' : ''}`,
+      !stop && `The question that catches it, as the page shows it: "${questionWords(questionOf(m))}"`,
       `FEN before the move: ${m.fenBefore}`, `FEN after the move: ${m.fenAfter}`),
     stop?.note ?? '',
     turn.i < turn.of && later.length ? `[Still to come] The player's other costly moves in this game, at ${later.length === 1 ? `move ${later[0]}` : `moves ${later.slice(0, -1).join(', ')} and ${later.at(-1)}`}, may come up later in this lesson: say nothing about them now.` : '',
-    live ? '[The game goes on] Under the board the player has buttons to take the move back or to keep it. You cannot press them: when the player wants that, say which one to press.' : '',
+    live ? '[The game goes on] The player can take the move back or keep it. When they say that they want one of the two, do it: lesson_step with takeBack or keep. It is their decision: never do it because you would.' : '',
     block('Board now', said, describePosition(turn.fen), `FEN: ${turn.fen}`),
     spokenSoFar(turn),
     fits(x),
-    `[The player says]\n${words}`,
+    asked(x, words),
   );
 }
 
@@ -251,6 +261,6 @@ export function goOnMessage(x: Scene, words: string, known: ReadonlySet<string>,
     more,
     block('Board now', describePosition(x.turn.fen), `FEN: ${x.turn.fen}`),
     fits(x),
-    `[The player says]\n${words}`,
+    asked(x, words),
   );
 }

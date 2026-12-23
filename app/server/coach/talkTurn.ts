@@ -1,10 +1,11 @@
 // One message of an open talk about his chess: on the Coach page and beside his evaluation, one and the same talk. The coach is
 // told what day it is, what he has played since his last message and what the page has said by itself. Everything else it looks
 // up with its tools (talkTools.ts).
+import { MAX_MESSAGE } from '../../src/coach/protocol';
 import type { ProfileSpeed } from '../../src/contracts/types';
 import { turnOf } from './bill';
 import type { ChatDeps, ChatRequest } from './chat';
-import type { Part } from './claude';
+import { thinks, type Part } from './claude';
 import { coachSettings } from './data';
 import { EVALUATION_SPEEDS, evaluationOf, exampleGames } from './evaluation';
 import { dayOf, gameRow, type Saved } from './findGames';
@@ -24,9 +25,6 @@ import { runTool } from './tools';
 const SENTENCES = 4;
 /** "Tell me more" under the explanation of his evaluation. */
 const SENTENCES_EXPLAIN = 6;
-/** Room for thinking, tool calls and words together. */
-const ROOM = 12_000;
-const MAX_LETTERS = 2000;
 /** Of the games he has played meanwhile, this many are told one by one. */
 const NEW_GAMES = 3;
 
@@ -67,12 +65,11 @@ async function explainNote(s: CoachSessionRecord, d: Saved, speed: ProfileSpeed,
 }
 
 export async function runTalkTurn(req: ChatRequest, emit: Emit, { stream, engine }: ChatDeps): Promise<CoachSessionRecord> {
-  const { chatModel } = await coachSettings();
-  const s = await sessionFor(req.sessionId, 'talk', undefined, chatModel);
+  const s = await sessionFor(req.sessionId, 'talk', undefined, await coachSettings());
   const talk = talkOf(s);
   await talk.load();
 
-  const words = String(req.message ?? '').slice(0, MAX_LETTERS).trim() || 'Go on.';
+  const words = String(req.message ?? '').slice(0, MAX_MESSAGE).trim() || 'Go on.';
   const said = readSaid(req.said), speed = speedOf(req.explain), games = await savedGames();
   const told = [nowNote(games.now), await toneNote(s), newGames(s, games), saidNote(said), speed ? await explainNote(s, games, speed, !!said.length) : '', words];
   addHis(s, req.said, words, {});
@@ -80,7 +77,7 @@ export async function runTalkTurn(req: ChatRequest, emit: Emit, { stream, engine
 
   return turnOf(s, emit, async () => giveReply({
     s, emit, stream,
-    ask: { system: await systemOf(s, PAGES_FOR.talk), tools: toolDefsFor('talk'), messages: s.messages, maxTokens: ROOM, effort: 'medium', grows: true },
+    ask: { system: await systemOf(s, PAGES_FOR.talk), tools: toolDefsFor('talk'), messages: s.messages, ...thinks(s), grows: true },
     cap: speed ? SENTENCES_EXPLAIN : SENTENCES,
     // the game that is talked about can be another one after every tool
     reader: () => readerFor(s, talk.bits())(),

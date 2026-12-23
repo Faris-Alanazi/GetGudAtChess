@@ -1,15 +1,18 @@
 // What he means when he talks to the coach in a lesson: the answer to the open question, one of the things his buttons do, a
 // question of his own, or nothing the rules can read. Rules only, no AI. `sure` is told apart from a guess: what is not
 // sure goes to the coach's AI when there is a key, and else he is asked, never guessed for (docs, coach/talking.md).
-import { load } from '../../../core/board';
+import type { PieceSymbol } from 'chess.js';
+import { legalMoves, load } from '../../../core/board';
+import { whyNot } from '../../../core/cantPlay';
 import { askBoard, fearBoard, planBoard } from '../judge';
+import { NAME } from '../scene';
 import type { TestAsk } from '../whatIf';
-import { commandBeside, commandIn, commandInside, gameCommandIn, hadNone, notThat, socialIn, styleIn, unsure } from './commands';
+import { askedBeside, commandBeside, commandIn, commandInside, gameCommandIn, hadNone, notThat, socialIn, styleIn, unsure } from './commands';
 import { BUTTONS, mindIn, numberIn } from './minds';
 import { readMove, type MoveBoard, type Reading } from './moves';
 import { asking, isTrying, trying } from './questions';
 import { count, guess, sure, type Ear, type Heard, type Hearing, type Maybe, type Part } from './types';
-import { asks, clausesOf, opensAsking, plain } from './words';
+import { asks, bySound, clausesOf, opensAsking, plain } from './words';
 
 export type { About, Do, Ear, Heard, Hearing, Maybe } from './types';
 
@@ -33,6 +36,10 @@ const only = (r: Reading): string | undefined => (r.what === 'move' && !r.other 
 const BACK = /^((ah|oh|hmm+|okay|ok|uh|um|but) )*(no+|nope|wait|sorry|forget it|not that one|not that|scratch that|actually|i mean|or rather|or no)\b/;
 /** He weighs things up: the first move he names is not yet his answer. */
 const WEIGHS = /\b(or|hmm+|not sure|nothing)\b/;
+/** He wants to know something about a piece. "What about the knight?" names one, though, and "which knight" may do so. */
+const WONDERS = /^((so|and|but|or|ok|okay|hmm+|well|oh|wait|no|yes|yeah|coach) )*(why|whats?|how|when|where|who|whos)\b(?! (about|if|is it)\b)/;
+/** He wants to hear what the coach thinks of a move. */
+const WANTS_WORD = /\b(should i|shall i|do you think|what do you|your opinion|(is|was|would) (it|that|this|[kqrnb]?[a-h]?x?[a-h][1-8]) (be )?(a |any )?(good|bad|better|ok|okay|safe|fine|possible|smart|stupid|dumb|idea|mistake|blunder)|good idea|bad idea|any good|which (one )?(is )?better)\b/;
 /** Up to this many words the rules read a move for sure; what is longer has more in it than one move. */
 const LONG = 20;
 const THEN = /^(then|and then|because|cause|cuz|since|so|so that|and after|after that|but then|but)$|^and /;
@@ -68,11 +75,16 @@ function moveIn(text: string, t: string, parts: Part[], b: MoveBoard): Hearing |
 
   const r = readMove(text, b);
   if (r.what === 'none' || r.what === 'idea') return null;
-  if (r.what === 'piece') return n <= 14 && !/\b(my|mine)\b/.test(t) && !from ? sure({ kind: 'piece', piece: r.piece! }) : null;
+  if (r.what === 'piece') {
+    // "my knight" is what they take, unless a move of his own is wanted. "What does the king do there?" is a question of his
+    const his = (b.fen.split(' ')[1] === 'b' ? 'black' : 'white') === b.me;
+    return n <= 14 && (his || !/\b(my|mine)\b/.test(t)) && !from && !WONDERS.test(t) ? sure({ kind: 'piece', piece: r.piece! }) : null;
+  }
   if (r.other) return null;
   if (!r.moves.length) {
     const what = /[a-h][1-8]/.test(t) ? undefined : /\b(mate|checkmate|mates)\b/.test(t) ? 'mate' as const : /\bcheck\b/.test(t) ? 'check' as const : undefined;
-    const none: Heard = { kind: 'impossible', ...(what ? { what } : {}) };
+    const why = !what && r.named ? whyNot(b.fen, r.named, b.me) : null;
+    const none: Heard = { kind: 'impossible', ...(what ? { what } : {}), ...(why ? { why } : {}) };
     // "what if my knight takes on f7?", while it is their turn: a plan of his, not a slip of the tongue
     return n <= 14 && !from && !opensAsking(t) ? sure(none) : guess(none);
   }
@@ -119,6 +131,39 @@ export function hear(text: string, e: Ear): Hearing {
   return h.sure && e.undo && /^(mind|move|which|piece|guess)$/.test(h.heard.kind) && AGAINST.test(plain(text)) ? { ...h, sure: false } : h;
 }
 
+const KIND: Record<string, PieceSymbol> = { pawn: 'p', knight: 'n', bishop: 'b', rook: 'r', queen: 'q' };
+/** What "it" is after "I was worried about my knight on c6" (or "I wanted his pawn"): the one piece he spoke of that can be taken on this board. */
+function itIn(said: string, fen: string, fear?: boolean): string | undefined {
+  const c = load(fen);
+  if (!c) return undefined;
+  const t = plain(said), all = `${t} ${bySound(t.split(' '))?.join(' ') ?? ''}`;
+  const one = (xs: string[]) => (xs.length === 1 ? xs[0] : undefined);
+  const taken = [...new Set(legalMoves(c).filter((x) => x.captured).map((x) => x.to))];
+  if (/\b[a-h][1-8]\b/.test(all)) return one(taken.filter((sq) => all.includes(sq)));
+  const kinds = new Set([...t.matchAll(fear ? /\b(?:my|the|that|this) (pawn|knight|bishop|rook|queen)\b/g : /\b(?:his|her|their|the|that|this) (pawn|knight|bishop|rook|queen)\b/g)].map((x) => KIND[x[1]]));
+  return one(taken.filter((sq) => kinds.has(c.get(sq)!.type)));
+}
+
+/** The board of the open question, and how his words are read on it. */
+function boardOf(e: Ear): MoveBoard | null {
+  const m = e.m;
+  if (!m || (e.stage !== 'show' && e.stage !== 'find')) return null;
+  const fen = e.stage === 'find' ? askBoard(m) : e.fear ? fearBoard(m) : planBoard(m);
+  const move = e.stage === 'find' && m.ask === 'reply' ? m.uci : e.stage === 'show' && !e.fear ? m.uci : m.prev?.uci;
+  const last = (fen && e.stage === 'show' && e.said && itIn(e.said, fen, e.fear)) || move?.slice(2, 4);
+  return fen ? { fen, me: e.me, ...(last ? { last } : {}), threats: e.stage === 'show' || m.ask === 'threat', bothSides: e.stage === 'find' && m.ask !== 'move' } : null;
+}
+
+/** "The king. Where does it go?" "Next to the bishop, f7." Null: he speaks of something else, or of another piece. */
+function thatPiece(text: string, b: MoveBoard | null, piece: PieceSymbol): Hearing | null {
+  if (!b) return null;
+  const alone = readMove(text, b);
+  if (alone.what === 'none' || (alone.piece && alone.piece !== piece)) return null;
+  // "next to the bishop, f7" is about where it goes, "takes the pawn" about what it does
+  const read = [`${NAME[piece]}, ${text}`, `${NAME[piece]} ${text}`].map((all) => moveIn(all, plain(all), partsOf(all), b)).filter((x) => x && /^(move|which|impossible)$/.test(x.heard.kind));
+  return read.find((x) => x!.sure && x!.heard.kind === 'move') ?? read[0] ?? null;
+}
+
 /** A question of the coach may be open here. */
 const OPEN = new Set<Ear['stage']>(['mind', 'show', 'find', 'test']);
 
@@ -129,7 +174,7 @@ function listen(text: string, e: Ear): Hearing {
   const parts = partsOf(text);
 
   // something the coach asked on top: "Which one?", "Did you mean…?", "A hint?"
-  if (e.maybe) { const x = maybeIn(text, t, e, e.maybe); if (x) return x; }
+  if (e.maybe) { const x = e.maybe.piece ? thatPiece(text, boardOf(e), e.maybe.piece) : maybeIn(text, t, e, e.maybe); if (x) return x; }
   // in a game "take it back" is about his move, not about what he said
   const game = e.live ? gameCommandIn(t, !!e.m) : null;
   if (game) return sure({ kind: 'do', what: game });
@@ -139,7 +184,11 @@ function listen(text: string, e: Ear): Hearing {
     if (e.stage !== 'test' && /^(no+|nope)( no+)*$/.test(t)) return sure({ kind: 'notThat', rest: '' });
   }
   const style = styleIn(t);
-  if (style) return n <= 24 ? sure({ kind: 'style', style }) : guess({ kind: 'style', style });
+  if (style) {
+    const more = askedBeside(t);
+    if (more?.only) return listen(more.rest, e);
+    return (n <= 24 ? sure : guess)({ kind: 'style', style, ...(more ? { rest: more.rest } : {}) });
+  }
 
   const done = commandIn(t, e.stage);
   if (e.stage === 'test' && done !== 'next') { const x = guessIn(t, parts, e.ask ?? 'safe'); if (x?.sure) return x; }
@@ -164,27 +213,26 @@ function listen(text: string, e: Ear): Hearing {
     if (k !== null) return sure({ kind: 'mind', mind: BUTTONS[k] });
     if (unsure(t) && !/^(no|none|nothing)\b/.test(t)) return sure({ kind: 'unsure' });
     const got = mindIn(text, t, parts, e);
-    // "I wanted the pawn, show me": he did answer
     if (beside && (beside.first || beside.what === 'wait' || !got?.sure)) return sure({ kind: 'do', what: beside.what });
+    // "no idea, just show me the move": he did answer, and that is what he wants next
+    const then = beside?.what === 'show' || beside?.what === 'hint' || beside?.what === 'skip' ? { then: beside.what } : {};
     const q = asking(text, t, parts, e, !got?.sure);
     if (q?.sure) return q;
-    const own = opensAsking(parts[0]?.t ?? t) && isTrying(parts[0]?.t ?? t) ? trying(parts[0].t, e) : null;
-    if (own) return n <= 14 ? sure(own) : guess(own);
+    const own = opensAsking(parts[0]?.t ?? t) && isTrying(parts[0]?.t ?? t) ? trying(parts[0].t, e, n <= 14) : null;
+    if (own) return own;
     // "…, is that bad?" after an answer leaves it an answer
     const open = opensAsking(parts[0]?.t ?? t) || (asks(text) && parts.length < 2);
-    if (got && !(open && !got.sure)) return { heard: { kind: 'mind', mind: got.mind, ...(got.uci ? { uci: got.uci } : {}), ...(got.reply ? { reply: got.reply } : {}) }, sure: got.sure && !open };
+    if (got && !(open && !got.sure)) return { heard: { kind: 'mind', mind: got.mind, ...(got.uci ? { uci: got.uci } : {}), ...(got.reply ? { reply: got.reply } : {}), ...then }, sure: got.sure && !open };
     return q ?? inside(t) ?? (got ? guess({ kind: 'mind', mind: got.mind, ...(got.uci ? { uci: got.uci } : {}), ...(got.reply ? { reply: got.reply } : {}) }) : guess(asks(text) ? { kind: 'ask', about: 'other' } : { kind: 'lost' }));
   }
 
   if ((e.stage === 'show' || e.stage === 'find') && e.m) {
     const m = e.m;
-    const fen = e.stage === 'find' ? askBoard(m) : e.fear ? fearBoard(m) : planBoard(m);
-    const last = e.stage === 'find' && m.ask === 'reply' ? m.uci : e.stage === 'show' && !e.fear ? m.uci : m.prev?.uci;
-    const b: MoveBoard | null = fen ? { fen, me: e.me, ...(last ? { last: last.slice(2, 4) } : {}), threats: e.stage === 'show' || m.ask === 'threat', bothSides: e.stage === 'find' && m.ask !== 'move' } : null;
+    const b = boardOf(e);
     if (beside) return sure({ kind: 'do', what: beside.what });
     // "would g6 be good for me there?": he asks about a move of his own while theirs is wanted
     const mine = e.stage === 'find' && m.ask !== 'move' && asks(text) && /\b(for me|(can|could|should|would|may|cant|couldnt|shouldnt|if|when) i|i (play|played|do|go|move|put|block|defend))\b/.test(t);
-    if (mine) { const own = trying(text, { ...e, sees: undefined }); if (own) return n <= 16 ? sure(own) : guess(own); }
+    if (mine) { const own = trying(text, { ...e, sees: undefined }, n <= 16); if (own) return own; }
     let move = b && moveIn(text, t, parts, b);
     // his own move from the game, while a better one is wanted: "castling looked like the best move in the world"
     if (e.stage === 'find' && m.ask === 'move' && move?.heard.kind === 'move' && move.heard.uci === m.uci && n > 3) move = null;
@@ -209,20 +257,23 @@ function listen(text: string, e: Ear): Hearing {
   // nothing is open: everything may be asked
   const q = asking(text, t, parts, e, true);
   if (q?.sure) return q;
-  // a game goes on, and he names a move of his: "can I take on e5?", "knight to d2" with two knights, "queen takes f7" that can't be played
-  if (e.live && !e.m && e.sees) {
-    const x = moveIn(text, t, parts, { fen: e.sees.fen, me: e.me, ...(e.sees.last ? { last: e.sees.last } : {}) });
-    if (x?.sure && (x.heard.kind === 'move' || x.heard.kind === 'which' || (x.heard.kind === 'impossible' && !asks(text) && n <= 8))) return x;
-  }
+  // a game goes on, and he names a move of his: "knight to d2" with two knights, "queen takes f7" that can't be played. With a
+  // question around it ("where should it go, g5 or e5?", "why not d4?") he wants to hear what the coach thinks, not to play it
+  const his = e.live && !e.m && e.sees ? moveIn(text, t, parts, { fen: e.sees.fen, me: e.me, ...(e.sees.last ? { last: e.sees.last } : {}) }) : null;
+  if (his?.sure && (his.heard.kind === 'move' || his.heard.kind === 'which' || (his.heard.kind === 'impossible' && !asks(text) && n <= 8))) return parts.some((p) => opensAsking(p.t)) || WANTS_WORD.test(t) ? guess(his.heard) : his;
   if (unsure(t) && !/^(no|none|nothing)$/.test(t)) return sure({ kind: 'unsure' });
-  if (e.stage === 'why' && (isTrying(t) || n <= 6)) { const x = trying(text, e); if (x) return n <= 16 ? sure(x) : guess(x); }
+  if (e.stage === 'why' && (isTrying(t) || n <= 6)) { const x = trying(text, e, n <= 16); if (x) return x; }
+  // "what about knight to f4?", and it is pinned: with a reason at hand that is an answer too
+  if (!q && his?.heard.kind === 'impossible' && his.heard.why) return guess(his.heard);
   return q ?? inside(t) ?? guess(asks(text) ? { kind: 'ask', about: 'other' } : { kind: 'lost' });
 }
 
-/** An answer outside a lesson, to a question that stands beside a board: a move on that board, or yes or no. */
-export function hearAnswer(text: string, ask: MoveBoard | 'yesno'): Hearing {
+/** An answer outside a lesson, to a question that stands beside a board: a move on that board, or yes or no. `piece`: he named it just before. */
+export function hearAnswer(text: string, ask: MoveBoard | 'yesno', piece?: PieceSymbol): Hearing {
   const t = plain(text);
   if (!t) return guess({ kind: 'lost' });
+  const its = piece && ask !== 'yesno' ? thatPiece(text, ask, piece) : null;
+  if (its) return its;
   const parts = partsOf(text);
   const x = ask === 'yesno' ? guessIn(t, parts, 'safe') : null;
   if (x?.sure) return x;

@@ -1,10 +1,11 @@
 // His answers, checked. He shows a move on the board (what he was afraid of, what he wanted to do next, their reply, a
 // better move) and the engine says what is true about it. Nothing here guesses: every sentence stands on an engine line
 // and on the material the board shows at its end (why/why.ts `wins`). When that proves nothing, the sentence says less.
+import type { PieceSymbol } from 'chess.js';
 import { load, nullMoveFen, playUci } from '../../core/board';
 import type { EngineLine } from '../../contracts/types';
 import { THREAT } from '../../ui/hints/threat';
-import { other, type Side } from '../../core/line';
+import { lineLength, other, playLine, swap, WINDOW, winOf, type Side, type Win } from '../../core/line';
 import { ABOUT_SAME, after, gainWords, san, wins, winsBack, WHY_NODES, type Look, type PlayedMove } from '../../why/why';
 import type { LessonMoment } from './moments';
 
@@ -32,7 +33,8 @@ export type Thinking =
 export interface Answered { uci: string; fen: string }
 
 export interface ShownVerdict {
-  thinking: Thinking;
+  /** Not there: the board does not show it clearly enough to count it. */
+  thinking?: Thinking;
   say: string;
   /** The position the shown move is played in, the move, and the reply to it: the board plays them. */
   start: string;
@@ -61,23 +63,31 @@ export async function judgeFear(m: LessonMoment, uci: string, look: Look, nodes 
   const it = writeMove(start, uci);
   const mine = writeMove(m.fenBefore, m.uci);
   const base = { start, uci };
-  if (isMate(then)) return { ...base, ...(await stopped(m, uci, look, nodes, `${it} would have been checkmate`)) };
+  if (isMate(then)) return { ...base, ...(await stopped(m, uci, look, nodes, 'mates', `${it} would have been checkmate`)) };
   const r = over(then) ? undefined : await top(look, then, nodes);
   if (!r) return { ...base, thinking: 'imagined', say: `${it} was no threat.` };
   const reply = { uci: r.uci, fen: then };
   const costs = m.winBefore - r.win;
-  if ((r.mate !== undefined && r.mate < 0) || costs >= THREAT.minGain) {
-    const won = wins(them, start, [uci, ...r.pv], r, me);
-    const what = r.mate !== undefined && r.mate < 0 ? `${it} would have led to checkmate` : won ? `${it} would have won ${gainWords(won)}` : `${it} would have hurt you`;
-    return { ...base, ...(await stopped(m, uci, look, nodes, what)) };
+  const mates = r.mate !== undefined && r.mate < 0;
+  const won = mates ? null : wins(them, start, [uci, ...r.pv], r, me);
+  if (mates || costs >= THREAT.minGain) {
+    const what = mates ? `${it} would have led to checkmate` : won ? `${it} would have won ${gainWords(won)}` : `${it} would have hurt you`;
+    return { ...base, ...(await stopped(m, uci, look, nodes, mates ? 'mates' : won ? 'wins' : 'hurts', what)) };
   }
   const gain = wins(me, start, [uci, ...r.pv], r, me);
   const rSan = writeMove(then, r.uci);
+  if (won) return { ...base, say: `${it} would have won ${gainWords(won)}, but that was a small worry: you answer ${rSan}. There was something bigger on the board.`, reply };
   const say = gain
     ? `${it} was no threat. You answer ${rSan} and win ${gainWords(gain)}.`
     : `${it} was no threat. You answer ${rSan} and nothing is lost.`;
   return { ...base, thinking: 'imagined', say: `${say} You spent ${mine} on something that wasn't there.`, reply };
 }
+
+/** What they win in this answer to his move, counted from before it: what he took with it is not forgotten. */
+const theirsAfter = (m: LessonMoment, moves: readonly string[]): Win | null =>
+  winOf(playLine(m.fenBefore, [m.uci, ...moves], lineLength(WINDOW + 1)), other(side(m.fenBefore)), 1, WINDOW + 1);
+/** A knight and a bishop are worth the same: one for the other is no loss. */
+const alike = (a: PieceSymbol, b: PieceSymbol): boolean => a === b || (/[nb]/.test(a) && /[nb]/.test(b));
 
 /** The same piece of his falls a little later all the same: the move only put it off (a check in between, a fork that keeps its aim). */
 function putOff(m: LessonMoment, uci: string): boolean {
@@ -90,27 +100,44 @@ function putOff(m: LessonMoment, uci: string): boolean {
     const at = c?.get(to as never);
     if (!c || !at || at.color !== mine || at.type !== aim.type) return false;
     if (!playUci(c, u)) return false;
-    // taken at once: that is not "put off", that is "did not stop it"
-    if (i % 2 === 0 && u.slice(2, 4) === to) return i > 0;
+    if (i % 2 === 0 && u.slice(2, 4) === to) {
+      // taken at once: that is not "put off", that is "did not stop it"
+      if (i === 0) return false;
+      // and a piece that is only traded there is not lost
+      const win = theirsAfter(m, m.refutation);
+      return !!win && [win.pieces, win.later?.pieces ?? {}].some((x) => swap(x).won.some((p) => alike(p, aim.type)));
+    }
   }
   return false;
 }
 
-/** The threat was real: did his move stop it? */
-async function stopped(m: LessonMoment, uci: string, look: Look, nodes: number, what: string): Promise<{ thinking: Thinking; say: string }> {
+/**
+ * The threat was real: did his move stop it? It did not when the feared move still mates or still wins something. The score alone
+ * proves nothing: it is also down because of what his move missed, or of what else it let them do. Where the board leaves it open,
+ * the coach says only that the worry was right.
+ */
+async function stopped(m: LessonMoment, uci: string, look: Look, nodes: number, threat: 'mates' | 'wins' | 'hurts', what: string): Promise<{ thinking?: Thinking; say: string }> {
   const right = `You were right to worry: ${what}.`;
   const mine = writeMove(m.fenBefore, m.uci);
-  const rest = m.kind === 'chance' || m.kind === 'better' ? 'But you had something better.' : 'The trouble is what else it let them do.';
-  const cured = { thinking: 'other_danger' as const, say: `${right} And ${mine} did stop it. ${rest}` };
+  const missed = m.kind === 'chance' || m.kind === 'better';
+  const cured = { thinking: 'other_danger' as const, say: `${right} And ${mine} did stop it. ${missed ? BETTER : 'The trouble is what else it let them do.'}` };
+  const not = { thinking: 'half_stopped' as const, say: `${right} But ${mine} did not stop it.` };
   if (putOff(m, uci)) return { thinking: 'half_stopped', say: `${right} But ${mine} only put it off.` };
   if (!legal(m.fenAfter, uci)) return cured;
   const then = after(m.fenAfter, uci)!;
-  const not = { thinking: 'half_stopped' as const, say: `${right} But ${mine} did not stop it.` };
-  if (m.refutation[0] === uci || isMate(then)) return not;
+  if (isMate(then)) return not;
   const r = over(then) ? undefined : await top(look, then, nodes);
-  const costs = r ? m.winBefore - r.win : 0;
-  return (r?.mate !== undefined && r.mate < 0) || costs >= THREAT.minGain ? not : cured;
+  if (!r) return cured;
+  if (r.mate !== undefined && r.mate < 0) return not;
+  const me = side(m.fenBefore);
+  // their best answer is the move he feared: the coach explains it with this line in a moment
+  const best = m.refutation[0] === uci;
+  if ((best && theirsAfter(m, m.refutation)) || winsBack(other(me), { fen: m.fenBefore, uci: m.uci }, m.fenAfter, [uci, ...r.pv], r, me)) return not;
+  if (m.winBefore - r.win < THREAT.minGain) return cured;
+  if (threat === 'hurts') return best && !missed ? not : { say: missed ? `${right} ${BETTER}` : right };
+  return best && !missed ? { say: right } : cured;
 }
+const BETTER = 'But you had something better.';
 
 /** "I wanted to play this next." Would it have worked, had they done nothing? And was it possible at once? */
 export async function judgePlan(m: LessonMoment, uci: string, look: Look, nodes = WHY_NODES): Promise<ShownVerdict | null> {
@@ -264,9 +291,12 @@ export function hintSquare(m: LessonMoment): string | null {
   return marks[0]?.square ?? m.refutation[0]?.slice(0, 2) ?? null;
 }
 
+/** The same, as far as the game's own analysis knows it without another look of the engine. */
+export function answerOf(m: LessonMoment): string | null {
+  return m.ask === 'move' || m.ask === null ? m.best.uci : m.ask === 'reply' ? m.refutation[0] ?? null : hanging(m);
+}
+
 /** The move that answers the question. For their threat: the move that takes what was hanging already. */
 export async function solution(m: LessonMoment, look: Look, nodes = WHY_NODES): Promise<string | null> {
-  if (m.ask === 'move' || m.ask === null) return m.best.uci;
-  if (m.ask === 'reply') return m.refutation[0] ?? null;
-  return hanging(m) ?? (await top(look, askBoard(m), nodes))?.uci ?? null;
+  return answerOf(m) ?? (m.ask === 'threat' ? (await top(look, askBoard(m), nodes))?.uci : undefined) ?? null;
 }

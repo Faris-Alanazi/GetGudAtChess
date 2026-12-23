@@ -1,7 +1,7 @@
 // An opening for the coach: what the openings course teaches (src/course), how far he is in it, and what he really plays there.
 // The coach can walk through it: every answer holds the moves to ask with next. Nothing in it comes from a model.
 import type Anthropic from '@anthropic-ai/sdk';
-import type { Color, GameRecord } from '../../src/contracts/types';
+import type { Color, GameRecord, OpeningRow } from '../../src/contracts/types';
 import type { Book } from '../../src/core/openings';
 import { positionKey } from '../../src/core/openings';
 import { departures } from '../../src/course/inGame';
@@ -62,9 +62,16 @@ function progressOf(o: OpeningDef, progress: Progress, now: number) {
   return { lines, learned, begun: o.lines.filter((l) => lineState(progress[l.id], now) === 'started').length, to_refresh_now: due };
 }
 
-/** The games of his that reached it, and where he left it in the latest of them. */
-function hisGames(games: GameRecord[], o: OpeningDef) {
-  const key = positionKey(startOf(o).fen);
+/** The row of Progress that is this opening: its first position has the name the row has. */
+function rowOf({ games, analyses, book }: OpeningData, o: OpeningDef): OpeningRow | undefined {
+  const name = namesOf(o, book).get(startOf(o));
+  if (!name || !wordsOf(o.title).every((w) => wordsOf(name).includes(w))) return undefined;
+  return openingsTable(games, analyses, 'all', book).find((r) => r.color === o.side && r.family === name);
+}
+
+/** How his games in it went, and where he left it in the latest of them. */
+function hisGames(d: OpeningData, o: OpeningDef) {
+  const { games } = d, key = positionKey(startOf(o).fen);
   const list = games.filter((g) => {
     if (!meets(g, o.side)) return false;
     const moves = firstMoves(g.pgn, STATS_PLIES);
@@ -73,8 +80,12 @@ function hisGames(games: GameRecord[], o: OpeningDef) {
   if (!list.length) return { games: 0 };
   const count = (r: GameRecord['result']) => list.filter((g) => g.result === r).length;
   const { games: latest, left } = departures(games, o, LATEST);
+  // The course asks whether a game came to its first position, Progress under which name the game ends up. Where Progress has
+  // the opening he hears its numbers, else every game that began so, and it is said that this is what is counted.
+  const row = rowOf(d, o);
   return {
-    games: list.length, won: count('win'), drawn: count('draw'), lost: count('loss'),
+    ...(row ? { games: row.games, won: row.wins, drawn: row.draws, lost: row.losses }
+      : { games: list.length, won: count('win'), drawn: count('draw'), lost: count('loss'), these_are: `all his games that began ${o.start}` }),
     ...(left.length ? {
       where_he_leaves_the_course: left.slice(0, PLACES).map((x) => ({
         moves: pathOf(x.node), games: x.games, he_played: x.played, the_course_plays: moveOut(x.course),
@@ -206,7 +217,7 @@ export function openingFacts(d: OpeningData, input: Input) {
     if (!first) return { in_the_course: false, note: 'The openings course of this app does not have it.', ...named(), the_course_has: list() };
     const { o, node, whole } = first;
     return {
-      ...about(o), ...(whole ? teaches(o) : {}), his_progress: progressOf(o, d.progress, d.now), ...(whole ? { his_games: hisGames(d.games, o) } : named()),
+      ...about(o), ...(whole ? teaches(o) : {}), his_progress: progressOf(o, d.progress, d.now), ...(whole ? { his_games: hisGames(d, o) } : named()),
       position: placeOut(d, o, node), ...others(places),
     };
   }

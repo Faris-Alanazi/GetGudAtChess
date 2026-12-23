@@ -2,6 +2,7 @@
 // analysis board. The questions the app can answer by itself it answers at once and for free, with words that were worked out
 // from his games (`ready`); everything else goes to the coach's AI on the app's own server, when there is a key. Every
 // sentence can carry a drawing, shown while it is said.
+import type { PieceSymbol } from 'chess.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ProfileSpeed } from '../../contracts/types';
 import { useApp } from '../../store/useApp';
@@ -125,14 +126,7 @@ export function useCoachChat(setup: ChatSetup): CoachChat {
   const [micOn, setMicOn] = useState(false);
   const speak = !!settings.coachAloud;
   const aloud = useAloud(speak || micOn, settings.coachVoice === 'chosen');
-  const sayRef = useRef<(text: string) => void>(() => {});
-  const mic = useMic({
-    onWords: (t) => sayRef.current(t),
-    voiceIdle: aloud.idle,
-    voiceStop: aloud.hold,
-    onSwitch: setMicOn,
-    onError: (text) => setProblem({ text }),
-  });
+  const mic = useMic({ voiceIdle: aloud.idle, voiceStop: aloud.hold, onSwitch: setMicOn, onError: (text) => setProblem({ text }) });
   const quietSoon = useCallback((key: string) => { void aloud.idle().then(() => setSaying((s) => (s === key ? null : s))); }, [aloud]);
 
   // ----- the drawings on the board: the server worked them out, here is picked which to show -----
@@ -233,7 +227,7 @@ export function useCoachChat(setup: ChatSetup): CoachChat {
       failed = messageOf(e);
     }
     if (failed) setProblem({ text: failed, again: () => void send.current(text, { ...extra, said: [] }) });
-    mic.coachDone(!failed);
+    mic.coachDone();
   }, [id, keep, aloud, mic, newSilence, show, onSentence, put, setQuestion]);
   const send = useRef<(text: string, extra: { explain?: ProfileSpeed; said: ReturnType<typeof unheard> }) => Promise<void>>(async () => {});
   send.current = (text, extra) => {
@@ -257,7 +251,7 @@ export function useCoachChat(setup: ChatSetup): CoachChat {
     mic.coachStarted();
     put({ id: `o${n}`, who: 'you', text: words, own: true }, ...answer);
     for (const l of answer) if (aloud.add(l.text, () => { mic.coachSpeaking(); setSaying(l.id); })) quietSoon(l.id);
-    mic.coachDone(true);
+    mic.coachDone();
   }, [aloud, mic, put, quietSoon]);
 
   const ask = useCallback((r: ReadyAnswer, words = r.ask) => {
@@ -302,10 +296,13 @@ export function useCoachChat(setup: ChatSetup): CoachChat {
   }, [question, working, answerMove]);
 
   const style = isStyle(settings.coachStyle) ? settings.coachStyle : 'straight';
+  /** "The knight. Where does it go?": the piece he named, for this question. */
+  const piece = useRef<{ q: CoachQuestion; is: PieceSymbol } | null>(null);
   const say = useCallback((text: string) => {
     const words = text.trim();
     if (!words) return;
-    const a = question && answerOf(words, question, talker(style, talked.current));
+    const a = question && answerOf(words, question, talker(style, talked.current), piece.current?.q === question ? piece.current.is : undefined);
+    piece.current = question && a?.kind === 'tell' && a.piece ? { q: question, is: a.piece } : null;
     if (question && a) {
       if (a.kind === 'move') return answerMove(question, a.uci, words);
       if (a.kind === 'safe') return answerSafe(a.yes, words);
@@ -317,7 +314,6 @@ export function useCoachChat(setup: ChatSetup): CoachChat {
     if (mind === false) return tell(words, NO_KEY(!!live.current.ready?.length, off));
     free(words);
   }, [question, style, answerMove, answerSafe, setQuestion, mind, off, ask, tell, free]);
-  sayRef.current = say;
 
   const pick = useCallback((l: ChatLine) => {
     newSilence();

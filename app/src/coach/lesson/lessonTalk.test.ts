@@ -7,7 +7,7 @@ import { begin, countedFrom, justSaid, momentNow, openKind, playing, step, stopA
 import { noMemory, talker, type Style } from '../brain/talk';
 import type { CoachEvent, LessonStep, LessonTurn, SentenceDraw } from '../protocol';
 import type { EngineLine } from '../../contracts/types';
-import { LessonTalk, placeOf, tookOf, turnOf, type Busy, type TalkDeps } from './lessonTalk';
+import { AI_MS, LessonTalk, placeOf, tookOf, turnOf, type Busy, type TalkDeps } from './lessonTalk';
 
 const TAKE = moment({ ...SLIPS.intoTake, ply: 21, spent: 3, clock: 300, prev: { fen: '3k4/8/3p4/8/8/5N2/8/4K3 b - - 0 1', uci: 'd8e8' } });
 const THREAT = moment({ ...SLIPS.ignored, ply: 31, prev: { fen: '4k3/8/8/7b/8/5N2/8/4K3 b - - 0 1', uci: 'h5g4' } });
@@ -26,6 +26,8 @@ function app(moments = [TAKE, THREAT], ai?: (turn: LessonTurn, message: string, 
     turns: [] as LessonTurn[], news: [] as string[][], shown: [] as unknown[], drawn: [] as SentenceDraw[], pressed: [] as string[], busy: [] as Busy[], problems: [] as (string | null)[], quiet: 0, checked: [] as string[],
     verdict: { how: 'yes', say: '...dxe5. That wins a knight.', start: '', uci: 'd6e5' } as Found,
     engineMs: 5,
+    /** Their winning chance after any move of his: 50 is as good as the best one. */
+    theirs: 50,
     /** There is a Claude key, though the AI may be switched off. */
     key: !!ai,
     act(e: LessonEvent) {
@@ -56,7 +58,7 @@ function app(moments = [TAKE, THREAT], ai?: (turn: LessonTurn, message: string, 
       return m ? { can: { gold: true, better: true, tell: true, takeBack: true, keep: true }, facts: {}, fen: m.fenAfter, sees: { fen: m.fenAfter, last: m.uci.slice(2, 4) } } : { can: { takeBack: true }, facts: {}, fen: START, sees: { fen: START } };
     },
     press: (b) => { x.pressed.push(b); }, setStyle: (s) => { style = s; },
-    look: async (fen, o): Promise<EngineLine[]> => { void o; return fen.includes(' w ') ? [{ uci: 'e1e2', san: 'Ke2', win: 50, pv: ['e1e2'], depth: 20 } as EngineLine] : [{ uci: 'e8e7', san: 'Ke7', win: 50, pv: ['e8e7'], depth: 20 } as EngineLine]; },
+    look: async (fen, o): Promise<EngineLine[]> => { void o; return fen.includes(' w ') ? [{ uci: 'e1e2', san: 'Ke2', win: 50, pv: ['e1e2'], depth: 20 } as EngineLine] : [{ uci: 'e8e7', san: 'Ke7', win: x.theirs, pv: ['e8e7'], depth: 20 } as EngineLine]; },
     show: (fen, moves) => { x.shown.push([fen, ...moves]); }, draw: (d) => { x.drawn.push(d); },
     ai: () => (ai ? async (message, turn, onEvent, signal, said) => {
       x.turns.push(turn!);
@@ -105,6 +107,20 @@ describe('by the rules alone', () => {
     expect(a.busy).toContain('look');
     expect(a.shown).toHaveLength(1);
     expect(a.talk.at(-1)).toMatch(/Ke2/);
+  });
+  it('"what if he takes and I …": the answer names their move too, and the board plays all of it', async () => {
+    const a = app();
+    await a.says('no idea');
+    await a.says('dxe5');
+    await a.says('what if he takes and i play king e2');
+    expect(a.talk.at(-1)).toBe('After ...dxe5, Ke2 is the best move here.');
+    expect(a.shown).toEqual([[TAKE.fenAfter, 'd6e5', 'e1e2', 'e8e7']]);
+  });
+  it('"no idea, just show me the move": the answer comes at once', async () => {
+    const a = app();
+    await a.says('no idea, just show me the move');
+    expect(a.l).toMatchObject({ stage: 'why', runs: [{ mind: 'none', found: 'shown' }, {}] });
+    expect(a.talk.at(-1)).toMatch(/dxe5\.$/);
   });
   it('another way of talking, in the middle of it: the question stays', async () => {
     const a = app();
@@ -200,6 +216,91 @@ describe('with the coach\'s AI', () => {
     expect(a.drawn).toEqual([d]);
     expect(a.shown).toEqual([[TAKE.fenAfter, 'd6e5']]);
   });
+  it('the board shows no reason: the page asks for one, and only the answer stands there', async () => {
+    const a = app(undefined, (turn) => (turn.reason ? [say('From d4 the knight looks at both sides.')] : [say('Because of the pawn.')]));
+    // the question is still open: nothing is asked, or it would be given away
+    a.talk_.reason();
+    await wait(80);
+    expect(a.turns).toEqual([]);
+    await a.says('no idea');
+    await a.says('dxe5');
+    const before = a.talk;
+    a.talk_.reason();
+    await a.until(() => a.talk.length > before.length);
+    expect(a.turns.at(-1)).toMatchObject({ open: null, reason: true });
+    expect(a.talk).toEqual([...before, 'From d4 the knight looks at both sides.']);
+    // what he says meanwhile is dealt with after it, and the microphone hears of his own words only
+    const n = a.quiet;
+    a.talk_.reason();
+    await a.says('but why is that so important to them over there, tell me more about it please');
+    expect(a.talk.at(-1)).toBe('Because of the pawn.');
+    expect(a.quiet).toBe(n + 1);
+    expect(a.turns.at(-1)!.reason).toBeUndefined();
+  });
+  it('no reason to be had: nothing is said, and nothing is reported', async () => {
+    for (const ai of [undefined, () => new Error('No answer.'), () => []] as Parameters<typeof app>[1][]) {
+      const a = app(undefined, ai);
+      a.act({ type: 'mind', mind: 'none' });
+      a.act({ type: 'showMe', answer: 'd6e5' });
+      const before = a.talk;
+      a.talk_.reason();
+      await wait(120);
+      expect(a.l.stage).toBe('why');
+      expect(a.talk).toEqual(before);
+      expect(a.problems.filter(Boolean)).toEqual([]);
+    }
+  });
+  it('"what if", and nothing is won or lost there: the AI says what the difference is, and the engine\'s line stands in when it cannot', async () => {
+    const ask = 'what if i play Kd1 now';
+    const out = (ai: Parameters<typeof app>[1], theirs: number) => {
+      const a = app(undefined, ai);
+      a.theirs = theirs;
+      a.act({ type: 'mind', mind: 'none' });
+      a.act({ type: 'showMe', answer: 'd6e5' });
+      return a;
+    };
+    const a = out(() => [say('Then your king is far away from the pawns.')], 70);
+    await a.says(ask);
+    expect(a.talk.slice(-2)).toEqual([`> ${ask}`, 'Then your king is far away from the pawns.']);
+    expect(a.shown).toEqual([]);
+    const down = out(() => new Error('No answer.'), 70);
+    await down.says(ask);
+    expect(down.talk.at(-1)).toBe('Kd1 is weaker than Ke2. They answer ...Ke7: it brings their king closer to the middle. You\'re a little worse.');
+    expect(down.shown).toHaveLength(1);
+    // a move that is as good as the rest: why, only the AI can say
+    const same = out(() => new Error('No answer.'), 50);
+    await same.says(ask);
+    expect(same.turns).toHaveLength(1);
+    expect(same.talk.at(-1)).toMatch(/^Kd1 is about as good as anything else here\. They answer /);
+    // the best move needs nobody to explain it
+    const fine = out(() => [say('No.')], 50);
+    await fine.says('what if i play Ke2 now');
+    expect(fine.turns).toEqual([]);
+    expect(fine.talk.at(-1)).toBe('Ke2 is the best move here.');
+  });
+  it('the AI has as long as it was told to think, and then the rules answer', async () => {
+    vi.useFakeTimers();
+    try {
+      for (const effort of ['low', 'high', 'max', undefined] as const) {
+        const a = app(undefined, () => []);
+        a.deps.effort = () => effort;
+        // it never answers; like the real one it stops when it is told to
+        a.deps.ai = () => (_words, _turn, _onEvent, signal) => new Promise((_, no) => { signal.addEventListener('abort', () => no(new Error('aborted'))); });
+        a.talk_.say(LONG);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(a.busy.at(-1)).toBe('think');
+        await vi.advanceTimersByTimeAsync(AI_MS[effort ?? 'medium'] - 2000);
+        expect(a.problems, `${effort}`).toEqual([]);
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(a.problems.at(-1), `${effort}`).toBe('The coach\'s AI took too long.');
+        a.talk_.end();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(AI_MS.low).toBeLessThan(AI_MS.high);
+    expect(AI_MS.high).toBeLessThan(AI_MS.max);
+  });
   it('he leaves: nothing more happens', async () => {
     let free: (e: CoachEvent[]) => void = () => {};
     const a = app(undefined, () => new Promise<CoachEvent[]>((r) => { free = r; }));
@@ -294,5 +395,12 @@ describe('where the lesson stands', () => {
     await a.says('thanks');
     expect(justSaid(a.l)).toBe(false);
     expect(turnOf(a.l, 'roast', a.l.moments[0].fenBefore)).toMatchObject({ i: 1, of: 1, style: 'roast', open: null, hidden: true });
+  });
+  it('at the end the coach reads the one question too, which the page shows in its own colour', () => {
+    const a = app([THREAT]);
+    for (const e of [{ type: 'mind', mind: 'none' }, { type: 'showMe', answer: null }, { type: 'next' }] as const) a.act(e);
+    expect(a.l.stage).toBe('end');
+    expect(a.l.says.at(-1)!.text).toMatch(/would have caught it:$/);
+    expect(turnOf(a.l, 'straight', a.l.moments[0].fenAfter)!.talk.at(-1)!.text).toMatch(/would have caught it: Threat\? What can they do to me\?$/);
   });
 });

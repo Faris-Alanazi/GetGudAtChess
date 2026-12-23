@@ -167,6 +167,32 @@ describe('his next move', () => {
   });
 });
 
+describe('a move he names that the board will not take', () => {
+  /** 1.e4 e5 2.f4 exf4 3.d4 Qe7 4.Ne2 Qxe4: his knight on e2 stands between his king and their queen. */
+  const PINNED = 'e2e4 e7e5 f2f4 e5f4 d2d4 d8e7 g1e2 e7e4'.split(' ');
+  it('the coach is told, with the reason, before it can say "play it"', async () => {
+    const words = 'No: your knight stands between your king and their queen on e4, so it has to stay.';
+    const f = await game()('can I just take that pawn, knight takes f4?', [{ text: [words] }], PINNED);
+    expect(f.sent).toMatch(/the player speaks of a move that cannot be played now\. Why, said to the player: .{2}Your knight on e2 is pinned: it stands between your king and their queen on e4, so it can't go there\./);
+    expect(f.said).toEqual([words]);
+    expect(f.incidents).toEqual([]);
+    // the other knight can go to c3: nothing is barred
+    expect((await game()('what about knight to c3?', [{ text: ['Play it, I tell you at once if it is bad.'] }], PINNED)).sent).not.toMatch(/cannot be played now/);
+    const no = await game()('castle?', [{ text: ['Not yet: your bishop on f1 is in the way.'] }], PINNED);
+    expect(no.sent).toMatch(/castling short \(O-O\): the player speaks of a move that cannot be played now\. Why, said to the player: .{2}You can't castle short yet: your bishop on f1 is in the way\./);
+    expect(no.said).toEqual(['Not yet: your bishop on f1 is in the way.']);
+    expect(no.incidents).toEqual([]);
+  });
+  it('and asked by a tool, it hears the same reason, and may say it', async () => {
+    const look: Step = { tools: [{ name: 'evaluate_move', input: { fen: 'r1bqkbnr/pppp1ppp/8/4p3/2BnP3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4', move: 'Qh5' } }] };
+    const r = await game()('hmm, and my queen, somewhere on h5 maybe', [look, { text: ['Your queen can\'t get to h5: your own knight on f3 is in the way.'] }]);
+    expect(lastSent(r.stream.seen[1])).toMatch(/cannot be played in this position .*your own knight on f3 is in the way/);
+    expect(r.said).toEqual(['Your queen can\'t get to h5: your own knight on f3 is in the way.']);
+    // it only asked: nobody had to stop him from saying something wrong
+    expect(r.incidents).toEqual([]);
+  });
+});
+
 describe('a move he names himself', () => {
   it('may be talked about, and its arrow does not say whether it is good', async () => {
     const r = await game()('can I take on d4?', [{ text: ['Play knight takes on d4, I tell you at once if it is bad.'] }]);

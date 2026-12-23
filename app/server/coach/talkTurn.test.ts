@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { CoachEvent } from '../../src/coach/protocol';
+import { MAX_MESSAGE, type CoachEvent } from '../../src/coach/protocol';
 import { requestOf, runChatTurn } from './chat';
 import { forgetCache, readAll, save, setDataDir } from './data';
 import { setAppRoot } from './env';
@@ -120,7 +120,7 @@ describe('what the coach is told', () => {
   it('more words than anyone says are cut, and nothing said is still an answer', async () => {
     const { stream, say } = open([{ text: ['Fine.'] }]);
     await say('x'.repeat(5000));
-    expect(textsOf(stream.seen[0].messages[0]).at(-1)).toHaveLength(2000);
+    expect(textsOf(stream.seen[0].messages[0]).at(-1)).toHaveLength(MAX_MESSAGE);
     await say('   ');
     expect(textsOf(stream.seen[1].messages.at(-1)!).at(-1)).toBe('Go on.');
   });

@@ -2,10 +2,11 @@
 // every style. Nothing here gives away what he is still looking for: respond.ts asks for these only when they may be told.
 import type { PieceSymbol, Square } from 'chess.js';
 import type { Color, GameRecord, MoveRecord, Result, Termination } from '../../../contracts/types';
-import { load } from '../../../core/board';
+import { load, playUci } from '../../../core/board';
 import type { Side } from '../../../core/line';
+import { moveWords } from '../../../core/quietWords';
 import { ABOUT_SAME, after, gainWords, winsBack, type Look, type PlayedMove } from '../../../why/why';
-import { writeMove } from '../judge';
+import { answerOf, askBoard, writeMove } from '../judge';
 import { hiddenIn, momentNow, testNow, type Lesson, type LessonWords } from '../lesson';
 import type { LessonMoment } from '../moments';
 import { chanceWords, clockWords, NAME, seconds, standing } from '../scene';
@@ -127,7 +128,13 @@ export function replyTo(q: Asked, l: Lesson, w: LessonWords, f: Facts, fen: stri
 /** Weaker than the best move by less than this: a small thing. */
 const LITTLE = 8;
 
-export interface Tried { say: string; /** The moves that show it, the asked one first. */ line: string[] }
+export interface Tried {
+  say: string;
+  /** The moves that show it, the asked one first. */
+  line: string[];
+  /** Nothing is won or lost there: the engine likes one move more, or both the same, and the board alone does not say why. */
+  bare?: true;
+}
 
 /**
  * "What if I play Nd4?", "And if he takes back?": looked up by the engine. Null: it cannot be played there.
@@ -149,6 +156,12 @@ export async function tryOut(fen: string, uci: string, me: Color, look: Look, no
   const answer = writeMove(then, r.uci);
   const line = [uci, ...r.pv.slice(0, 3)];
   const wins = (side: Side) => winsBack(side, last, fen, [uci, ...r.pv], r, own ? theirs : mine);
+  /** The answer, what it does on the board, and how he stands then. */
+  const stands = (win: number): string => {
+    const m = playUci(load(then)!, r.uci), next = m && r.pv[1] ? playUci(load(m.after)!, r.pv[1]) ?? undefined : undefined;
+    const does = m && moveWords(m, own ? 'their' : 'your', own ? 'your' : 'their', next)?.text;
+    return does ? `${answer}: ${does}. ${chanceWords(win)}.` : `${answer}, and ${low(chanceWords(win))}.`;
+  };
   if (own) {
     const win = 100 - r.win, loss = best!.win - win;
     const top = writeMove(fen, best!.uci);
@@ -156,12 +169,15 @@ export async function tryOut(fen: string, uci: string, me: Color, look: Look, no
     const won = wins(mine);
     const gets = r.mate !== undefined && r.mate < 0 ? ' It leads to checkmate.' : won ? ` It wins ${gainWords(won)}.` : '';
     if (uci === best!.uci) return { say: `${it} is the best move here.${gets}`, line };
-    if (loss < ABOUT_SAME) return { say: `${it} is about as good as the best move, ${top}.${gets}`, line };
+    const same = loss < ABOUT_SAME;
+    if (same && gets) return { say: `${it} is about as good as the best move, ${top}.${gets}`, line };
     const lost = wins(theirs);
-    if (lost) return { say: `After ${it} they play ${answer} and win ${gainWords(lost)}.`, line };
+    if (lost) return { say: `After ${it} they play ${answer} and win ${gainWords(lost)}.${same ? ' But nothing else is much better here.' : ''}`, line };
+    // which of two equal moves the engine puts first is chance: what comes next says more
+    if (same) return { say: `${it} is about as good as anything else here. They answer ${stands(win)}`, line, bare: true };
     if (gets) return { say: `${it} is good.${gets} But ${top} is even better.`, line };
-    if (loss < LITTLE) return { say: `${it} is fine, only a little weaker than ${top}.`, line };
-    return { say: `${it} is weaker than ${top}. They answer ${answer}, and ${low(chanceWords(win))}.`, line };
+    if (loss < LITTLE) return { say: `${it} is fine, only a little weaker than ${top}.`, line, bare: true };
+    return { say: `${it} is weaker than ${top}. They answer ${stands(win)}`, line, bare: true };
   }
   if (r.mate !== undefined && r.mate > 0) return { say: `After ${it} you have a checkmate. It starts with ${answer}.`, line };
   if (r.mate !== undefined && r.mate < 0) return { say: `${it} would lead to checkmate. Your best answer is ${answer}.`, line };
@@ -169,11 +185,14 @@ export async function tryOut(fen: string, uci: string, me: Color, look: Look, no
   if (lost) return { say: `${it} wins ${gainWords(lost)} for them. Your best answer is ${answer}.`, line };
   const won = wins(mine);
   if (won) return { say: `After ${it} you play ${answer} and win ${gainWords(won)}.`, line };
-  return { say: `After ${it} you play ${answer}, and ${low(chanceWords(r.win))}.`, line };
+  return { say: `After ${it} you play ${stands(r.win)}`, line, bare: true };
 }
 
-/** The piece that moves in the answer to the open question, when the game's own analysis knows it. */
-export function answerPiece(m: LessonMoment, board: string): PieceSymbol | null {
-  const uci = m.ask === 'move' ? m.best.uci : m.refutation[0];
-  return (uci && load(board)?.get(uci.slice(0, 2) as Square)?.type) || null;
+/** He names only a piece: does it move in the answer to the open question? open: that takes another look of the engine. */
+export function pieceIn(m: LessonMoment, piece: PieceSymbol): 'yes' | 'no' | 'open' {
+  const c = load(askBoard(m));
+  const moves = (uci?: string | null): PieceSymbol | undefined => (uci ? c?.get(uci.slice(0, 2) as Square)?.type : undefined);
+  const right = moves(answerOf(m));
+  if (right) return right === piece ? 'yes' : 'no';
+  return moves(m.refutation[0]) === piece ? 'yes' : 'open';
 }

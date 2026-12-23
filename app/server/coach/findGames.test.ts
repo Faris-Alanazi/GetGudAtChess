@@ -61,6 +61,42 @@ describe('his games, found by what he remembers', () => {
     expect(ids({ opening: 'dutch' })).toEqual([]);
   });
 
+  it('an opening is the one the pages file the game under; the longer name of chess.com is read only for a variation', () => {
+    const list = [
+      made('a', 9, { openingFamily: 'Ponziani Opening', openingName: 'Ponziani Opening' }), made('b', 8, { openingFamily: 'Ponziani Opening', result: 'win' }),
+      made('c', 7, { openingFamily: 'Italian Game', openingName: 'Italian Game: Ponziani Countergambit' }), made('d', 6, { openingFamily: 'Ponziani Opening', speed: 'bullet' }),
+    ];
+    const ask = (opening: string) => findGames({ games: list, analyses: {}, book: null, now: NOW }, { opening });
+    expect(ask('Ponziani')).toMatchObject({ found: 3, won: 1, lost: 2, on_his_progress_page: { games: 2, won: 1, drawn: 0, lost: 1 } });
+    expect(ask('ponziani countergambit')).toMatchObject({ found: 1, lost: 1 });
+    // all of them count there: one number, not two
+    expect(ask('ponziani countergambit')).not.toHaveProperty('on_his_progress_page');
+    expect(find({})).not.toHaveProperty('on_his_progress_page');
+  });
+
+  it('runs of wins and losses: a draw ends one, the bot is no opponent, and the latest one is named when two are as long', () => {
+    const row = (results: string, over: (i: number) => Partial<GameRecord> = () => ({})) => [...results].map((r, i) =>
+      made(`${i}`, results.length - i, { result: r === 'w' ? 'win' : r === 'd' ? 'draw' : 'loss', ...over(i) }));
+    const ask = (list: GameRecord[], input = {}) => (findGames({ games: list, analyses: {}, book: null, now: NOW }, input) as { in_a_row?: unknown }).in_a_row;
+    expect(ask(row('wwlwdwwll'))).toEqual({ most_wins: { games: 2, from: '2026-12-19', to: '2026-12-20' }, most_losses: { games: 2, from: '2026-12-21', to: '2026-12-22' }, now: '2 lost' });
+    expect(ask(row('www'))).toMatchObject({ most_wins: { games: 3 }, most_losses: { games: 0 }, now: '3 won' });
+    expect(ask(row('wwwl', (i) => (i === 1 ? { source: 'app', botLevel: 3 } : {})))).toMatchObject({ most_wins: { games: 2 }, now: '1 lost' });
+    // one speed by itself, and nothing where only the won ones are asked for
+    expect(ask(row('wlwlw', (i) => ({ speed: i % 2 ? 'blitz' : 'rapid' })), { speed: 'rapid' })).toMatchObject({ most_wins: { games: 3 } });
+    expect(ask(row('wwl'), { result: 'won' })).toBeUndefined();
+    expect(ask(row('w'))).toBeUndefined();
+  });
+
+  it('whom he met more than once, and who beat him most', () => {
+    const met = (names: string, results: string) => [...names].map((n, i) => made(`${i}`, i, { opponentName: n, result: results[i] === 'w' ? 'win' : 'loss' }));
+    const ask = (list: GameRecord[], input = {}) => findGames({ games: list, analyses: {}, book: null, now: NOW }, input);
+    expect(ask(met('aaabbcd', 'wwlllll'))).toMatchObject({
+      met_most: [{ opponent: 'a', games: 3, won: 2, drawn: 0, lost: 1 }, { opponent: 'b', games: 2, lost: 2 }], lost_to_most: [{ opponent: 'b', lost: 2 }],
+    });
+    expect(ask(met('abcd', 'wlwl'))).not.toHaveProperty('met_most');
+    expect(ask(met('aab', 'lll'), { opponent: 'a' })).not.toHaveProperty('met_most');
+  });
+
   it('by day: the first and the last one count', () => {
     expect(ids({ from: '2026-12-20', to: '2026-12-22' })).toEqual(['blow', 'won', 'slip']);
     expect(ids({ to: '2026-11-30' })).toEqual(['quit']);

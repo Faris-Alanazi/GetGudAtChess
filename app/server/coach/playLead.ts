@@ -143,7 +143,7 @@ async function workOut(engine: CoachEngine, fen: string, lines: EngineLine[], pr
   const why = kind === 'quiet' ? calmWhy(fen, m, loose)
     : y.lines.map((l) => inWords(l.text)).map((t) => (t.startsWith(`${m.san} `) ? up(sanToWords(m.san)) + t.slice(m.san.length) : t));
   return {
-    ...hint, names: hint.names ?? [], own: [...hint.own, kind === 'quiet' ? `Play ${sanToWords(m.san)}. ${why[0]}` : why[0]],
+    ...hint, names: hint.names ?? [], own: [...hint.own, kind === 'quiet' ? `${notationToWords(`Play ${m.san}`)}. ${why[0]}` : why[0]],
     move: {
       uci: best.uci, san: m.san, why, line: uciLineToSan(fen, best.pv, 4),
       others: lines.slice(1).filter((l) => l.win >= best.win - DRILL_ACCEPT_WITHIN).map((l) => l.san),

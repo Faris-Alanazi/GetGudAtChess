@@ -207,6 +207,20 @@ describe('why: checkmates, missed chances and quiet moves', () => {
     const w = why({ fenBefore: start, uci: 'a2a3', refutation: ['e7e5', 'e2e4'], bestLine: ['e2e4', 'e7e5'], mine: true });
     expect(w.kind).toBe('quiet');
     expect(w.summary).toBe('Nothing is won or lost at once here. Better was pawn to e4: it puts a pawn in the middle.');
+    expect(w.bare).toBeUndefined();
+  });
+
+  it('what the better move does about their best answer is a reason; without any the engine\'s word is marked as bare', () => {
+    const fen = 'rnbqkbnr/pp2pppp/2p5/3p4/4PP2/3B4/PPPP2PP/RNBQK1NR b KQkq - 1 3';
+    const w = why({ fenBefore: fen, uci: 'g8f6', refutation: ['e4e5', 'f6g8'], bestLine: ['e7e5', 'f4e5'], mine: true });
+    expect(w.steps.map((s) => s.text)).toEqual([
+      'Nothing is won or lost at once here. Better was pawn to e5: it takes the square e5 before their pawn gets there.',
+      'After your move, their best answer is pawn to e5: it attacks your knight on f6.',
+    ]);
+    expect(w.bare).toBeUndefined();
+    const none = why({ fenBefore: '8/8/4k3/8/8/2K5/7P/8 w - - 0 1', uci: 'c3b3', refutation: ['e6f5', 'b3c3'], bestLine: ['h2h3', 'e6f5'], mine: true });
+    expect(none).toMatchObject({ kind: 'quiet', bare: true });
+    expect(none.summary).toBe('Nothing is won or lost at once here. The engine rates pawn to h3 higher than king to b3.');
   });
 
   it('gives nothing when there is no engine line, and never throws', () => {
@@ -268,9 +282,21 @@ describe('why: taking the same piece with the other piece is not a missed win', 
     expect(w.sameCapture).toBe(true);
     expect(w.how).toBeUndefined();
     expect(w.summary).toBe('Both moves take the bishop on f6. The engine rates taking with the pawn from g7 higher than taking with the pawn from e7.');
+    expect(w.bare).toBe(true);
     // and the one concrete thing there is to see: what the other side answers
     expect(w.steps.map((s) => [s.where, s.text])).toEqual([['before', w.summary], ['after', 'After your move, their best answer is pawn to h4.']]);
     expect(w.steps[1].arrows).toEqual([{ from: 'h2', to: 'h4', color: 'red' }]);
+  });
+
+  it('what the other piece does about their answer is the reason: the pawn on c3 guards the knight on d4', () => {
+    const w = why({
+      fenBefore: 'r3r1k1/pp1b1pbp/1q4p1/3B4/3N4/2n4P/PPP1NPP1/R2QR1K1 w - - 0 17', uci: 'e2c3',
+      refutation: 'b6d4 c3e4 d7e6 d1d4 g7d4 d5e6 e8e6 c2c3 a8e8 g1f1 e6e4 c3d4 e8e6 e1e4 e6e4 a1d1 g8f8 f2f3 e4e6 f1f2'.split(' '),
+      bestLine: 'b2c3 a8d8 d1b1 d7h3 b1b6 a7b6 d5b3 g7d4 e2d4 e8e1 a1e1 d8d4 c3d4 h3d7 f2f3'.split(' '), mine: true,
+    });
+    expect(w).toMatchObject({ kind: 'quiet', sameCapture: true });
+    expect(w.bare).toBeUndefined();
+    expect(w.summary).toBe('Both moves take the knight on c3. Better was taking with the pawn from b2: after it, queen takes knight on d4 lets you take the queen there.');
   });
 
   it('queens come off and nothing else happens: the answer is all there is to show', () => {

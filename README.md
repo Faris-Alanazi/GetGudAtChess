@@ -1,7 +1,7 @@
 <p align="center"><img src="assets/readme/hero.png" alt="GetGudAtChess: a chess trainer that learns from your own games, with a coach you can talk to"></p>
 
 <p align="center">
-  <a href="CHANGELOG.md"><img alt="Version 1.0.0" src="https://img.shields.io/badge/version-1.0.0-F5B82E"></a>
+  <a href="CHANGELOG.md"><img alt="Version 1.1.0" src="https://img.shields.io/badge/version-1.1.0-F5B82E"></a>
   <a href="LICENSE"><img alt="Licence: PolyForm Noncommercial 1.0.0" src="https://img.shields.io/badge/licence-PolyForm%20Noncommercial%201.0.0-blue"></a>
   <img alt="Free for personal use" src="https://img.shields.io/badge/free-for%20personal%20use-2ea44f">
   <img alt="Runs on your own computer" src="https://img.shields.io/badge/runs-on%20your%20computer-2ea44f">
@@ -23,7 +23,7 @@ A coach goes through your games with you, and you can talk back.</p>
 <p align="center"><img src="assets/readme/feature-coach.png" alt="A lesson with the coach: the game on the board, the coach's question beside it, and a box to answer in your own words"></p>
 
 - **Goes through a game with you.** The coach picks the moments that decided it, three at most, asks what you had in mind, and lets you find the better move on the board.
-- **Listens.** Pick an answer, type your own words, or use the microphone. Your answer counts, and the talk goes on from there.
+- **Listens, hands-free if you like.** Pick an answer, or type your own words. Or press the microphone once and just talk: pause as long as you want to think, and say *send* when you are done. The coach answers aloud, then listens again.
 - **Sits beside you while you play.** There is no clock. The coach stops you at a mistake and tells you why, and you take the move back.
 - **Is there beside every board,** and on a page of its own. *Why is this move bad? What should I work on? How do I reach my goal?*
 - **Remembers.** Your ratings and goals, your weak spots, your training and your openings, and what the two of you talked about last time.
@@ -104,17 +104,17 @@ Everything works without a key, apart from the three things below. Paste a key i
 | What | Key | Cost | Where to get it |
 | --- | --- | --- | --- |
 | How often a move is played worldwide | Lichess | free | [Make a token on Lichess](https://lichess.org/account/oauth/token/create): tick nothing and press *Create*. |
-| A coach who understands anything you say | Claude | you pay for what you use | [How to get a Claude API key](https://platform.claude.com/docs/en/get-api-key) |
-| Talking to the coach with the microphone, and better voices | ElevenLabs | you pay for what you use | [elevenlabs.io](https://elevenlabs.io) |
+| A coach who understands anything you say | Claude | you pay for what you use: about 4 cents an answer | [How to get a Claude API key](https://platform.claude.com/docs/en/get-api-key) |
+| Talking to the coach hands-free with the microphone, and better voices | ElevenLabs | you pay for what you use | [elevenlabs.io](https://elevenlabs.io) |
 
-In Settings you choose the Claude model and the most the coach may spend in a day. (Claude Opus 5.6 does not work in an account with a zero-data-retention agreement. A normal account is fine.)
+In Settings you choose the Claude model, how long it thinks before it answers (the *effort*), and the most the coach may spend in a day. The app starts with the best balance in our tests, Claude Opus 5.6 at *Low*: it begins to answer after about 4 seconds. Every other choice says there what to expect. (Claude Opus 5.6 does not work in an account with a zero-data-retention agreement. A normal account is fine.)
 
 ## Your data
 
 - **It stays with you.** Your games, your training and your talks with the coach are files on your computer, in `app/local-data`. There is no server of ours.
 - **Daily copies.** The app makes a copy of everything once a day, in `app/local-backups`. You can also save a copy yourself, go back to an older one, or delete everything, in Settings.
 - **What the app asks for:** your public games from chess.com, and the worldwide numbers from Lichess (only the position is sent).
-- **What the coach sends, only with a Claude key:** what you say, the position or game you talk about, and a summary of your play (your chess.com name, ratings, goals, weak spots, training and the coach's notes) go to Anthropic. With the microphone or an ElevenLabs voice, your voice and the coach's words go to ElevenLabs. Your computer's own voice sends nothing.
+- **What the coach sends, only with a Claude key:** what you say, the position or game you talk about, and a summary of your play (your chess.com name, ratings, goals, weak spots, training and the coach's notes) go to Anthropic. With the microphone on, your voice goes from your browser straight to ElevenLabs, only while you talk. With an ElevenLabs voice, the coach's words go there too. Your computer's own voice sends nothing.
 
 ## What is next
 

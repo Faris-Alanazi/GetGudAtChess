@@ -96,6 +96,14 @@ describe('"What if I play …?"', () => {
   it('one that loses something', async () => {
     expect((await tryOut(TAKE.fenBefore, 'f3e5', 'white', look, 1))!.say).toBe('After Ne5 they play ...dxe5 and win a knight.');
   });
+  it('one that is no better and no worse than the rest: what comes next, never which of them the engine puts first', async () => {
+    const equal = engine([TAKE.fenBefore, ['f3d4', 'e8e7'], 60], [played(TAKE.fenBefore, 'e1f2'), ['e8e7', 'f2e3'], -55]);
+    expect(await tryOut(TAKE.fenBefore, 'e1f2', 'white', equal, 1)).toMatchObject({ say: 'Kf2 is about as good as anything else here. They answer ...Ke7: it brings their king closer to the middle. It\'s about even.', bare: true });
+    // the knight is lost whatever he plays
+    const at = '4k3/8/3p4/4N3/8/8/8/4K3 w - - 0 1';
+    const lost = engine([at, ['e1d2', 'd6e5', 'd2d3'], -800], [played(at, 'e1e2'), ['d6e5', 'e2e3'], 810]);
+    expect(await tryOut(at, 'e1e2', 'white', lost, 1)).toEqual({ say: 'After Ke2 they play ...dxe5 and win a knight. But nothing else is much better here.', line: ['e1e2', 'd6e5', 'e2e3'] });
+  });
   it('a move of theirs', async () => {
     expect((await tryOut(TAKE.fenAfter, 'e8e7', 'white', look, 1))!.say).toMatch(/^After \.\.\.Ke7 you play Nf3, and /);
   });
@@ -105,7 +113,8 @@ describe('"What if I play …?"', () => {
     const back = engine([at, ['b2c3', 'e8e7'], 100], [played(at, 'b2c3'), ['e8e7', 'e1e2'], -100]);
     expect((await tryOut(at, 'b2c3', 'white', back, 1))!.say).toBe('bxc3 is the best move here. It wins a knight.');
     expect((await tryOut(at, 'b2c3', 'white', back, 1, last))!.say).toBe('bxc3 is the best move here.');
-    expect((await tryOut(at, 'b2c3', 'black', back, 1, last))!.say).toMatch(/^After bxc3 you play \.\.\.Ke7, and /);
+    // nothing is won: what the answer does on the board, and how he stands then
+    expect(await tryOut(at, 'b2c3', 'black', back, 1, last)).toMatchObject({ say: 'After bxc3 you play ...Ke7: it brings your king closer to the middle. It\'s about even.', bare: true });
   });
   it('checkmate, a draw, and a move that is not there', async () => {
     // a bishop alone can never win

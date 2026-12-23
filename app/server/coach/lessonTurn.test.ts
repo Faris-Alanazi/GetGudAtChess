@@ -104,8 +104,14 @@ describe('his words, while a question is open', () => {
   });
 
   it('a move that cannot be played is sent back, and he is told in words', async () => {
-    const r = await say('the queen takes it', [act({ do: 'answer', move: 'Qxe5' }), { text: ['There is no queen that can go there.'] }]);
-    expect(r.said).toEqual(['There is no queen that can go there.']);
+    // the board says why: that is his answer, and the coach is not asked again
+    const known = await say('the queen takes it', [act({ do: 'answer', move: 'Qxe5' })]);
+    expect(known.said).toEqual(['They have no queen left on the board. Try another one.']);
+    expect(known.did).toEqual([]);
+    expect(known.stream.calls).toBe(1);
+    // nobody can tell which move he meant
+    const r = await say('that other thing over there', [act({ do: 'answer', move: 'Qxe5' }), { text: ['Which piece do you mean?'] }]);
+    expect(r.said).toEqual(['Which piece do you mean?']);
     expect(r.did).toEqual([]);
     expect(lastSent(r.stream.seen[1])).toContain('cannot be played on this board');
     expect(r.kinds).toEqual(['incident', 'sentence', 'usage', 'done']);
@@ -267,6 +273,27 @@ describe('once the answer is out', () => {
     expect((await say('x', [{ content: [], stop: 'refusal' }], out)).said).toEqual([DECLINED_LINE]);
   });
 
+  it('the page asks for a reason the board does not show: he hears only the answer, and nothing stands there as his words', async () => {
+    const ask = { ...out, reason: true };
+    const r = await say('', [{ text: ['On d4 the knight stands safe.', 'On e5 the pawn on d6 takes it.'] }], ask);
+    expect(r.said).toEqual(['On d4 the knight stands safe.', 'On e5 the pawn on d6 takes it.']);
+    expect(r.s.transcript.map((t) => t.role)).toEqual(['coach', 'coach']);
+    const sent = lastSent(r.stream.seen[0]);
+    expect(sent).toMatch(/the player has said nothing.*the engine rates Nd4 higher than Ne5/);
+    expect(sent).not.toContain('[The player says]');
+  });
+  it('finds it nothing right to say, then nothing is said: he has not asked', async () => {
+    const ask = { ...out, reason: true };
+    for (const steps of [[{ content: [], stop: 'refusal' }], [{ content: [] }], [{ text: ['Your queen on h5 hangs.'] }], [act({ do: 'next' })]] as Step[][]) {
+      const r = await say('', steps, ask);
+      expect(r.said).toEqual([]);
+      expect(r.did).toEqual([]);
+      expect(r.kinds.at(-1)).toBe('done');
+    }
+    // while a question is open there is nothing to explain, and without words nothing to hear
+    await expect(say('', [{ text: ['No.'] }], { open: 'find', reason: true })).rejects.toThrow(/hear/);
+  });
+
   const line = (input: unknown): Step => ({ tools: [{ name: 'show_line', input }] });
   const lineOf = (events: CoachEvent[]) => events.flatMap((e) => (e.type === 'action' && e.action.type === 'show_line' ? [e.action] : []))[0];
   it('it may play a line on the second board: from before his move, after it, after their reply, or from what he sees', async () => {
@@ -358,8 +385,23 @@ describe('in a game that is still going on', () => {
     expect((await live('what should I have played', bad, { open: null })).said).toEqual(['Take your move back and look for it yourself first. Ask me once more, and I tell you.']);
   });
 
+  it('his move goes back, or stays, when he says so, and only then', async () => {
+    const back = await live('oh no ok give me my knight back', [act({ do: 'takeBack' })], { open: null });
+    expect(back.step).toEqual({ do: 'takeBack' });
+    expect(lastSent(back.stream.seen[0])).toMatch(/lesson_step with takeBack or keep/);
+    expect(lastSent(back.stream.seen[0])).toMatch(/Steps that fit now\] .*takeBack, keep/);
+    expect((await live('nah I stay with it', [act({ do: 'keep' })], { open: null })).step).toEqual({ do: 'keep' });
+    // also while a question is open
+    expect((await live('can we undo that one', [act({ do: 'takeBack' })])).step).toEqual({ do: 'takeBack' });
+    // a sigh is no decision
+    const sigh = await live('oh no my poor knight', [act({ do: 'takeBack' }), { text: ['Their knight takes it for free.'] }], { open: null });
+    expect(sigh.did).toEqual([]);
+    expect(sigh.said).toEqual(['Their knight takes it for free.']);
+    expect(lastSent(sigh.stream.seen[1])).toContain('theirs to decide');
+  });
+
   it('there is no next moment to go to', async () => {
-    const r = await live('ok go on', [act({ do: 'next' }), { text: ['Press the button under the board to take it back or to keep it.'] }], { open: null });
+    const r = await live('ok go on', [act({ do: 'next' }), { text: ['Take it back, or keep it: your call.'] }], { open: null });
     expect(r.did).toEqual([]);
     expect(r.said).toHaveLength(1);
   });

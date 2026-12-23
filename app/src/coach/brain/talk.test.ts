@@ -14,7 +14,7 @@ function everything(style: Style): string[] {
     for (const s of ['slip', 'blow', 'slide', 'time', 'draw_slip', 'draw', 'win', 'clean'] as GameStory[]) out.push(t.hello(s));
     for (const w of ['brilliant', 'great', 'mate', 'found', 'stopped', 'steady'] as const) out.push(t.good(good(w)));
     for (const n of [1, 2, 3]) out.push(t.agenda(n));
-    out.push(t.askMind('Nd5'), t.scramble(6), t.showPlan(), t.showFear(), t.saidNone(), t.saidForgot(), t.notSure(), t.cantPlay(), t.tooDeep(), t.wrong(), t.near(), t.shown(), t.enough());
+    out.push(t.askMind('Nd5'), t.scramble(6), t.showPlan(), t.showFear(), t.saidNone(), t.saidForgot(), t.notSure(), t.cantPlay(), t.cantPlay('Your knight on e5 is pinned: it stands between your king and their queen on e7, so it can\'t go there.'), t.tooDeep(), t.wrong(), t.near(), t.shown(), t.enough());
     for (const kind of ['unsafe', 'threat', 'chance', 'better'] as const) out.push(t.saidSafe(kind));
     for (const h of [{ spent: 3, clock: 200 }, { spent: 3, clock: 12 }, { spent: 40, clock: 200 }, {}]) out.push(t.saidFast(h));
     for (const a of ['reply', 'threat', 'chance', 'better'] as const) out.push(t.find(a, '...Re8'), t.find(a));
@@ -25,13 +25,14 @@ function everything(style: Style): string[] {
     for (const [n, of] of [[1, 1], [2, 2], [2, 3], [3, 3]]) out.push(t.oneQuestion({ n, of, safe: true, line: 'threat' }));
     for (const kind of ['unsafe', 'threat', 'chance', 'quiet', 'deep'] as const) out.push(t.stop(kind));
     out.push(t.watching(), t.holds(), t.praise('great'), t.praise('brilliant'), t.second(), t.kept());
-    for (const again of [1, 2, 3, 9]) out.push(t.habit({ n: 12, games: 100, first: false, again }));
+    for (const again of [1, 2, 3, 9]) for (let k = 0; k < 3; k++) out.push(t.habit({ n: 12, games: 100, first: false, again }));
+    for (const first of [true, false]) for (let k = 0; k < 3; k++) out.push(t.habit({ n: 12, games: 100, first, again: 0 }));
     // when he talks back
     out.push(t.saidUnseen(), t.sawIt(), t.saidPlan(), t.lost(), t.which(), t.whichPiece(), t.mean(), t.firstYou(), t.notYet(), t.youFind('e5'), t.later(), t.takeAGuess(), t.wait(), t.goOn(), t.takenBack(), t.styleNow(), t.really(), t.tooHard(), t.tooHard('off'), t.tooHard('down'), t.takeOrKeep(), t.seekFirst(), t.playIt('Nf3'), t.playIt('...Nf6'), t.playOn(), t.lookFirst(), t.betterNow('Nf3'), t.betterNow('...Nf6'), t.itsBack(), t.theirTurn(), t.afterGame());
     for (const cost of [true, false]) out.push(t.tookIt('a pawn', cost));
     for (const o of ['mind', 'plan', 'fear', 'reply', 'threat', 'move'] as OpenKind[]) for (const it of ['Nd5', '...Nxd5']) out.push(t.back(o, it), t.explain(o, it));
     for (const x of ['mind', 'board', 'test', 'talk', 'game'] as const) out.push(t.lostAgain(x));
-    for (const yes of [true, false]) out.push(t.piece('knight', yes));
+    for (const is of ['yes', 'no', 'open'] as const) out.push(t.piece('knight', is), t.piece('pawn', is, 'f7'));
     out.push(t.noSuch('check'), t.noSuch('mate'), t.noHint('mind'), t.noHint('show'), t.noHint('test'), t.noneThere('test'), t.noneThere('more'), t.noneThere('end'), t.noneThere('hint'), t.noneThere('takeBack'));
     for (const x of ['thanks', 'hello', 'ok', 'sorry', 'laugh', 'bye'] as SmallTalk[]) out.push(t.smallTalk(x));
   }
@@ -84,6 +85,20 @@ describe('never the same line twice in a row', () => {
     expect(nextLine(['x', 'a'], 'k', m)).toBe('x');
     expect(nextLine(['x', 'a'], 'k', m)).toBe('a');
     expect(nextLine([], 'k', m)).toBeNull();
+  });
+  it('a line with a move or a number in it is remembered too: its words are new every time, the joke is not', () => {
+    const t = talker('roast', noMemory());
+    const asked = ['Nd5', 'Bc4', 'Qh5', 'O-O'].map((san) => t.askMind(san).replace(san, 'X'));
+    expect(new Set(asked.slice(0, 3)).size).toBe(3);
+    expect(asked[3]).toBe(asked[0]);
+    const often = [12, 31, 18].map((n) => t.habit({ n, games: 100, first: false, again: 0 }).replace(/^\d+/, 'N'));
+    expect(new Set(often).size).toBe(3);
+  });
+  it('what was remembered before this is read as it was', () => {
+    let m: Record<string, string> = { k: 'a' };
+    const memory = { read: () => m, write: (x: Record<string, string>) => { m = x; } };
+    expect(nextLine(['a', 'b'], 'k', memory)).toBe('b');
+    expect(nextLine(['a', null, 'c'], 'k', memory)).toBe('c');
   });
   it('remembers over lessons: two lessons in a row do not begin the same way', () => {
     const m = noMemory();

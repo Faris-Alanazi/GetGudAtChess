@@ -124,7 +124,7 @@ function lose(f: Facts): string[] {
 function work(f: Facts): string[] {
   const one = oneThing(f);
   if (one) return one.says;
-  return [f.waiting ? 'I am still counting your games, so ask me again in a minute.' : 'No mistake with a pattern stands out yet.', A_BIT];
+  return [f.waiting ? 'I am still counting your games, so ask me again in a few minutes.' : 'No mistake with a pattern stands out yet.', A_BIT];
 }
 
 /** The month the page compares, and the real changes in it. */
@@ -184,7 +184,7 @@ function goal(f: Facts): string[] {
 
 function good(f: Facts): string[] {
   const { well, compared } = f.parts;
-  if (!compared) return ['I am still comparing you with the players you face.', 'Ask me again in a minute.'];
+  if (!compared) return ['I am still comparing you with the players you face.', 'Ask me again in a few minutes.'];
   const up = changesOf(f).better.slice(0, Math.max(0, 3 - well.length)).map(changeLine);
   if (!well.length) {
     if (up.length) return [...up, 'Against the players you face nothing stands out yet.'];

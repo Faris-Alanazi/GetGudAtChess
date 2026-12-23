@@ -43,6 +43,28 @@ describe('claims about what attacks or protects what', () => {
     expect(falseClaim('Look at your knight on f3 and your bishop on c4.', [AFTER])).toBeNull();
   });
 
+  it('a true sentence is not stopped because another piece or another square stood in between', () => {
+    // all of these were said, and stopped, in the exam of 23 December
+    const [iqp, carlsbad, danger, chance] = [
+      'r1bq1rk1/pp2bppp/2n1p3/3n4/3P4/2NB1N2/PP3PPP/R1BQ1RK1 w - - 4 10', 'r1bqrnk1/pp2bppp/2p2n2/3p2B1/3P4/2NBPN2/PPQ2PPP/R4RK1 w - - 2 11',
+      'r1b1k2r/1p1p1ppp/p7/q2pP3/Bb1P1P2/8/P2B2PP/R2QK2R w KQkq - 0 14', 'r3kb1r/ppp1p1p1/4b2p/3qNp2/3P4/8/PPP2PPP/R1BQ1RK1 w kq - 4 17',
+    ];
+    for (const [s, fen] of [
+      ['King to f2 was better: your queen stays on d1, guarding your bishop on a4.', danger],
+      ['After king to f2 your queen stays on d1 and guards the bishop on a4.', danger],
+      ['Play rook to b1, then march your b-pawn up to attack their pawn on c6.', carlsbad],
+      ['Rook from a1 to b1, then push the b-pawn to b4 and b5 to hit their pawn on c6 and leave it weak.', carlsbad],
+      ['The rook on a1 goes to b1, then pawn to b4 and later b5, to attack their pawn on c6.', carlsbad],
+      ['Pawn to c4 attacked their queen and, a few moves later in the engine\'s line, won their bishop on e6.', chance],
+      ['Their knight on c6 attacks d4, and your knight on f3 is its bodyguard.', iqp],
+    ]) expect(falseClaim(s, [fen]), s).toBeNull();
+    // and what is false there is still stopped
+    expect(falseClaim('King to f2 guards your bishop on a4.', [danger])).not.toBeNull();
+    expect(falseClaim('Pawn to b4 hits their pawn on c6.', [carlsbad])).not.toBeNull();
+    expect(falseClaim('Pawn to c4 attacked their queen on d5 and their bishop on e6.', [chance])).not.toBeNull();
+    expect(falseClaim('Their knight on c6 attacks your knight on f3, and that is bad.', [iqp])).not.toBeNull();
+  });
+
   it('is part of the sentence check', () => {
     const ctx: CheckContext = { positions: [AFTER], knownPositions: [BEFORE], allowedSans: new Set() };
     expect(checkSentence('Their knight on d4 attacks your knight on f3.', ctx)).toEqual({ ok: true });
@@ -118,6 +140,16 @@ describe('whose piece it is', () => {
     expect(ok('If their knight on c6 takes back, your knight on f3 takes their knight on e5.', ctx)).toBe(false); // the sides are mixed up
     expect(ok('Your knight on e5 is strong.', ctx)).toBe(false); // no line is told, and no knight is there
     expect(ok('If your knight on c6 takes back, their knight on f3 takes your knight on h5.', { ...ctx, positions: [START_POSITION] })).toBe(false);
+  });
+
+  it('a piece may stand where a move of the facts brings it', () => {
+    // "Rook to e1" was the engine's move, and two sentences later the coach speaks of the rook on e1
+    const ctx: CheckContext = { positions: ['r1bq1rk1/pp2bppp/2n1p3/3n4/3P4/2NB1N2/PP3PPP/R1BQ1RK1 w - - 4 10'], knownPositions: [], allowedSans: new Set(['Re1']), himIn: () => 'w' };
+    expect(ok('Your rook on e1 starts pressing on the e-file.', ctx)).toBe(true);
+    expect(ok('That square can become your outpost, and the rook on e1 would back it up.', ctx)).toBe(true);
+    expect(ok('Their rook on e1 would back it up.', ctx)).toBe(false); // theirs does not get there
+    expect(ok('Your rook on d1 would back it up.', ctx)).toBe(false); // nobody has spoken of it
+    expect(ok('Your rook on e1 would back it up.', { ...ctx, allowedSans: new Set() })).toBe(false);
   });
 
   it('taking back on the same square is not mixed up', () => {

@@ -1,5 +1,6 @@
-// "Show me my last loss", "how do I do with the Caro-Kann", "the games I lost on the clock": his saved games by what he
-// remembers of them. How many there are and how they went is counted over all of them; at most twenty are listed.
+// "Show me my last loss", "how do I do with the Caro-Kann", "the games I lost on the clock", "my longest winning streak": his
+// saved games by what he remembers of them. How many there are, how they went, the runs of wins and losses and whom he met most
+// are counted over all of them; at most twenty are listed.
 import type Anthropic from '@anthropic-ai/sdk';
 import type { GameAnalysis, GameRecord, Result } from '../../src/contracts/types';
 import { sanToWords } from '../../src/coach/protocol';
@@ -25,7 +26,7 @@ const USUAL = 8;
 
 export const FIND_GAMES: Anthropic.Beta.BetaTool = {
   name: 'find_games',
-  description: `The player's saved games by what is known of them: id, day, opponent, color, opening, result, how it ended, accuracy and, for a lost game, the one reason it was lost and the move. "found", "won", "drawn" and "lost" count every game that fits; "games" lists the first ${USUAL} of them, ${MOST_GAMES} at most. For "my last game", "what did I lose this week?", "how do I do against the Sicilian?", "my best game".`,
+  description: `The player's saved games by what is known of them: id, day, opponent, color, opening, result, how it ended, accuracy and, for a lost game, the one reason it was lost and the move. "found", "won", "drawn" and "lost" count every game that fits; "games" lists the first ${USUAL} of them, ${MOST_GAMES} at most. "in_a_row" has the longest runs of wins and of losses in them, and "met_most" and "lost_to_most" the opponents met more than once. When there is "on_his_progress_page", some of them do not count there: how well he does is said with those numbers. For "my last game", "what did I lose this week?", "how do I do against the Sicilian?", "my best game", "my longest winning streak", "who beats me most?".`,
   input_schema: {
     type: 'object',
     properties: {
@@ -110,6 +111,41 @@ export function gameRow(g: GameRecord, { analyses, book, now }: Omit<Saved, 'gam
 export const wordsOf = (s: string): string[] => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f'\u2019]/g, '').split(/[^a-z0-9]+/)
   .filter((w) => w && !/^(the|opening|defen[cs]e|game|variation|line|against|with|my|an?)$/.test(w));
 
+const played = (games: GameRecord[]) => {
+  const count = (r: Result) => games.filter((g) => g.result === r).length;
+  return { won: count('win'), drawn: count('draw'), lost: count('loss') };
+};
+/** The games against people: a run of wins over the bot is no winning streak, and the bot is nobody he met. */
+const real = (games: GameRecord[]) => games.filter((g) => originOf(g) === 'chesscom').sort((a, b) => a.playedAt - b.playedAt);
+
+/** The longest runs of wins and of losses, the latest one when two are as long, and the one he is in. A draw ends a run. */
+export function inARow(all: GameRecord[]) {
+  const games = real(all);
+  if (games.length < 2) return undefined;
+  const longest = (r: Result) => {
+    let best: GameRecord[] = [], run: GameRecord[] = [];
+    for (const g of games) {
+      run = g.result === r ? [...run, g] : [];
+      if (run.length && run.length >= best.length) best = run;
+    }
+    return best.length ? { games: best.length, from: dayOf(best[0].playedAt), to: dayOf(best.at(-1)!.playedAt) } : { games: 0 };
+  };
+  const last = games.at(-1)!.result, before = [...games].reverse().findIndex((g) => g.result !== last);
+  return { most_wins: longest('win'), most_losses: longest('loss'), now: `${before < 0 ? games.length : before} ${RESULT_WORD[last]}` };
+}
+
+/** How many opponents are named. */
+const NAMED = 3;
+/** The people he met more than once, and those of them he lost to more than once. */
+export function whomHeMet(all: GameRecord[]) {
+  const by = new Map<string, GameRecord[]>();
+  for (const g of real(all)) by.set(g.opponentName, [...(by.get(g.opponentName) ?? []), g]);
+  const met = [...by].map(([opponent, games]) => ({ opponent, games: games.length, ...played(games) })).filter((x) => x.games > 1);
+  const most = (n: (x: (typeof met)[number]) => number) => met.filter((x) => n(x) > 1).sort((a, b) => n(b) - n(a) || b.games - a.games).slice(0, NAMED);
+  const often = most((x) => x.games), beaten = most((x) => x.lost);
+  return { ...(often.length ? { met_most: often } : {}), ...(beaten.length ? { lost_to_most: beaten } : {}) };
+}
+
 export function findGames(d: Saved, input: Input) {
   const { analyses, book } = d;
   const result = oneOf(input, 'result', RESULTS);
@@ -127,10 +163,12 @@ export function findGames(d: Saved, input: Input) {
   const limit = input.limit === undefined ? USUAL : intArg(input, 'limit', 1, MOST_GAMES);
 
   const why = (g: GameRecord) => (analyses[g.id] ? whyLost(g, analyses[g.id]) : null);
-  const isOpening = (g: GameRecord) => {
-    const have = new Set(wordsOf(`${openingOf(g, analyses[g.id], book) ?? ''} ${g.openingName ?? ''}`));
-    return opening.every((w) => have.has(w));
-  };
+  // An opening is what every page files the game under. chess.com's own longer name is read only for a variation ("Caro-Kann
+  // advance"), which our names leave out: else a game counts for an opening here and for another one on Progress.
+  const has = (name: string) => { const words = wordsOf(name); return opening.every((w) => words.includes(w)); };
+  const filed = (g: GameRecord) => openingOf(g, analyses[g.id], book) ?? '';
+  const isFamily = !!opening.length && d.games.some((g) => has(filed(g)));
+  const isOpening = (g: GameRecord) => has(isFamily ? filed(g) : `${filed(g)} ${g.openingName ?? ''}`);
   const about = d.games.filter((g) => (!result || RESULT_WORD[g.result] === result) && (!speed || g.speed === speed) && (!color || g.playerColor === color)
     && g.playedAt >= from && g.playedAt < until && (!opponent || g.opponentName.toLowerCase().includes(opponent)) && (!opening.length || isOpening(g)));
   const byReason = !!(lostBy || decidedBy);
@@ -140,7 +178,8 @@ export function findGames(d: Saved, input: Input) {
   });
   const unread = byReason ? about.filter((g) => g.result === 'loss' && !analyses[g.id]).length : 0;
 
-  const count = (r: Result) => all.filter((g) => g.result === r).length;
+  const there = opening.length ? all.filter(countsForEvaluation) : all;
+  const streaks = result || byReason ? undefined : inARow(all);
   // how well a game was played says something only when it is long enough, and played without help
   const accuracy = (g: GameRecord) => analyses[g.id]!.summary.accuracy;
   const listed = (/accurate/.test(order) ? all.filter((g) => analyses[g.id] && countsForEvaluation(g)) : order === 'strongest_opponent' ? all.filter((g) => g.opponentRating) : [...all])
@@ -148,7 +187,9 @@ export function findGames(d: Saved, input: Input) {
       : order === 'strongest_opponent' ? b.opponentRating! - a.opponentRating! : order === 'oldest' ? a.playedAt - b.playedAt : 0) || b.playedAt - a.playedAt)
     .slice(0, limit);
   return {
-    found: all.length, won: count('win'), drawn: count('draw'), lost: count('loss'),
+    found: all.length, ...played(all),
+    ...(there.length !== all.length ? { on_his_progress_page: { games: there.length, ...played(there), why_fewer: 'Bullet, very short games and games with help do not count there.' } } : {}),
+    ...(streaks ? { in_a_row: streaks } : {}), ...(opponent ? {} : whomHeMet(all)),
     ...(unread ? { lost_games_not_analysed_yet: unread } : {}),
     order, games: listed.map((g) => gameRow(g, d)),
   };

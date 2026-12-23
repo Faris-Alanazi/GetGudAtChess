@@ -3,7 +3,7 @@
 // thread, so that "and if they take back?" is understood.
 import type { Color } from '../../src/contracts/types';
 import { findMentions, playLine } from './check';
-import type { Sent } from './claude';
+import { thinks, type Sent } from './claude';
 import { addMark, markPunishingLine } from './drawing';
 import type { GameBits } from './game';
 import { LESSON_TELLS, systemOf } from './handbook';
@@ -23,8 +23,6 @@ import { runTool } from './tools';
 
 /** He may be told everything now, but he is still listening, not reading. */
 const SENTENCES = 4;
-/** Room for thinking, tool calls and words together. */
-const ROOM = 12_000;
 /** A thread longer than this begins afresh, with the facts and the last lines. */
 const LONG = 40;
 
@@ -62,7 +60,7 @@ export async function tellHim({ s, scene, words, emit, stream, bits, engine }: L
   if (stop && !secret) t.told = true;
   lookAt(s, scene, facts, !!secret, bits.game?.playerColor);
   for (const l of scene.turn.talk) t.known.add(l.text);
-  t.known.add(words);
+  if (words) t.known.add(words);
   const from = t.messages.length;
   t.messages.push({ role: 'user', content: [{ type: 'text', text: facts }] });
 
@@ -74,7 +72,7 @@ export async function tellHim({ s, scene, words, emit, stream, bits, engine }: L
     emit(e);
   };
   const doStep = async (input: unknown): Promise<ToolOutcome> => {
-    const r = readStep(input, scene, words);
+    const r = scene.turn.reason ? { ok: false as const, why: 'The player has asked for nothing. Give the reason in words.' } : readStep(input, scene, words);
     if (!r.ok || 'ask' in r) {
       const why = r.ok ? 'There is no move to name now. Talk to the player about what they said.' : r.why;
       await report(s, emit, { kind: 'bad_tool_input', tool: LESSON_STEP.name, attempted: JSON.stringify(input ?? null), reason: why });
@@ -91,8 +89,8 @@ export async function tellHim({ s, scene, words, emit, stream, bits, engine }: L
 
   try {
     await giveReply({
-      s, emit: out, stream, reader, cap: SENTENCES, fallback: () => stop?.own,
-      ask: { system: await systemOf(s, LESSON_TELLS), tools: toolDefsFor('lesson'), messages: t.messages, maxTokens: ROOM, effort: 'medium', grows: true },
+      s, emit: out, stream, reader, cap: SENTENCES, fallback: () => stop?.own, ...(scene.turn.reason ? { unasked: true as const } : {}),
+      ask: { system: await systemOf(s, LESSON_TELLS), tools: toolDefsFor('lesson'), messages: t.messages, ...thinks(s), grows: true },
       run: (name, input, tell) => {
         const ctx = { s, ...bits, engine, emit: tell };
         return name === LESSON_STEP.name ? doStep(input)

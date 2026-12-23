@@ -16,6 +16,7 @@ const WHERE: [RegExp, (asked: string) => Scene][] = [
   [/in mind with/, (asked) => sceneAt('A.mind', { asked })],
   [/worried about/, (asked) => sceneAt('A.show_fear', { asked, before: undefined })],
   [/play next\?/, (asked) => sceneAt('A.show_plan', { asked, before: undefined })],
+  [/^They tried/, (title) => sceneAt('A.find', { asked: 'What do they play?', before: undefined, tries: ['e1g1'], talk: [{ who: 'you', text: 'he castles' }, { who: 'coach', text: /said: "(.+)$/.exec(title)![1] }] })],
   [/What do they play/, (asked) => sceneAt('A.find', { asked, before: undefined })],
   [/Is \.\.\.Nxd5 safe now/, (asked) => sceneAt('test', { asked, test: MADE_UP_TEST })],
   [/can be taken back/, () => sceneAt('A.show_plan')],

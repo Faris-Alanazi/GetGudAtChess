@@ -7,7 +7,7 @@ import { Button, Card, Segmented, Toggle, cx } from '../ui/kit';
 import { INCIDENT_WORDS, coachApi, type IncidentRow, type VoiceRow } from './api';
 import { isStyle, STYLES } from './brain/talk';
 import CoachKnows from './CoachKnows';
-import { modelWords } from './models';
+import { effortName, effortWords, modelWords } from './models';
 import { useCoachStatus } from './status';
 
 /** Incidents in the last 7 days above this: the player is warned not to rely on the coach. */
@@ -176,6 +176,11 @@ export default function CoachSettings() {
                           <span className="text-muted tabular">Today: ${status.spentTodayUsd.toFixed(2)}</span>
                         </span>
                       </label>
+                      <div className="w-full">
+                        <span className="mb-1 block text-xs text-muted">Effort: how long he thinks before he answers</span>
+                        <Segmented label="Effort" className="max-sm:[&>button]:px-2" value={status.effort} onChange={(v) => void update({ effort: v })} options={status.effortChoices.map((e) => ({ value: e, label: effortName(e) }))} />
+                        <p className="mt-1.5 text-muted">{effortWords(status.models.chat, status.effort)}</p>
+                      </div>
                     </div>
                   )}
                 </>

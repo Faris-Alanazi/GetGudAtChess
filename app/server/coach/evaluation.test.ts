@@ -54,6 +54,14 @@ describe('the evaluation as facts', () => {
     expect(f).not.toHaveProperty('too_few_games_to_say');
   });
 
+  it('games that are still being counted after an update are named, with what that means', () => {
+    expect(f).not.toHaveProperty('games_still_being_counted');
+    const old = { ...d, analyses: Object.fromEntries(Object.entries(d.analyses).map(([id, a]) => [id, { ...a, eventsVersion: 1 }])) };
+    const g = facts(old, 'all');
+    expect(g).toMatchObject({ games_still_being_counted: g.games_analysed, what_that_means: expect.stringContaining('ask again in a few minutes') });
+    expect(g.costliest_mistakes).toEqual([]);
+  });
+
   it('the latest month, when there is one before it to compare with', () => {
     expect(f.the_latest_month).toEqual([expect.stringMatching(/^rapid, \p{L}+ against the month before: /u)]);
   });

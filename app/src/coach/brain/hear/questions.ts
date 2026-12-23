@@ -1,11 +1,13 @@
 // His own questions to the coach: what is asked, never the answer (replies.ts). A question that begins what he says, or is all of
 // it, is sure; one buried in a long story is only a guess.
 import type { PieceSymbol } from 'chess.js';
-import { load, playUci } from '../../../core/board';
+import { load } from '../../../core/board';
+import { after } from '../../../why/why';
 import { askBoard } from '../judge';
 import { wordIn } from './glossary';
+import { answerToIt, comesLater, isAnswer, lineIn, type Lead } from './line';
 import { readMove, type MoveBoard } from './moves';
-import { count, guess, sure, type About, type Ear, type Heard, type Hearing, type Part } from './types';
+import { count, guess, sure, type About, type Ear, type Hearing, type Part } from './types';
 import { asks, opensAsking, plain } from './words';
 
 /** The words say by themselves that it is a question. */
@@ -64,27 +66,40 @@ function squareNamed(t: string, e: Ear): string | null {
   return at.length === 1 ? at[0] : at.find((s) => s === last) ?? null;
 }
 
-const TRYING = /\b(what if|what about|how about|why not|why (didnt|dont|cant|couldnt|shouldnt) (i|we)|(can|could|cant|couldnt|should|shouldnt|may) (i|we)|instead|would (it|that|this|[a-h][1-8]|the|my)|is|was|and if|if i|if he|if they|and after|what happens (if|when|after)|or)\b/;
+const TRYING = /\b(what if|what about|how about|why not|why (didnt|dont|cant|couldnt|shouldnt) (i|we)|(can|could|cant|couldnt|should|shouldnt|may) (i|we)|instead|would (it|that|this|[a-h][1-8]|the|my)|is|was|and if|if (i|he|she|they|we|the|my|his|her|their|white|black|pawn|knight|bishop|rook|queen|king|[kqrnb]?[a-h]?x?[a-h][1-8])|and after|after ((he|she|they|i|white|black) (plays?|takes?|goes|go|moves?|push(es)?)|[kqrnb]?[a-h]?x?[a-h][1-8])|what happens (if|when|after)|or)\b/;
 export const isTrying = (t: string): boolean => TRYING.test(t);
+/** "I take a whole bishop, why is it only a pawn?": the move is there, but he wants to know something else. Not "why not Nd4?", "why can't I take back?" or "why is Nd4 bad?". */
+const WHY_ELSE = /\b(why|how come)\b(?! (not|((i|we) )?(dont|didnt|cant|couldnt|shouldnt|wouldnt))\b)(?! (is|was|would|does|did|isnt|wasnt|doesnt) ([kqrnb]?[a-h]?x?[a-h][1-8]|((my|the) )?(pawn|knight|bishop|rook|queen|king|castling))\b)/;
 
-/** "What if I play Nd4 instead?", "can't I take back?", "what if he plays Qd5?": the board it belongs to, and the move. */
-export function trying(text: string, e: Ear): Extract<Heard, { kind: 'ask' }> | null {
+/**
+ * "What if I play Nd4 instead?", "can't I take back?", "what if I answer a4 with a6?": the move, the board it belongs to, and
+ * the moves that come before it there. `short`: what he said is short enough to have nothing more in it.
+ */
+export function trying(text: string, e: Ear, short: boolean): Hearing | null {
   const m = e.m;
   if (!m) return null;
-  const boards: MoveBoard[] = [];
-  const add = (fen: string | null | undefined, last?: string) => { if (fen && !boards.some((b) => b.fen === fen)) boards.push({ fen, me: e.me, ...(last ? { last } : {}) }); };
+  const t = plain(text);
   const reply = m.refutation[0];
-  const then = load(m.fenAfter);
-  const afterReply = reply && then && playUci(then, reply) ? then.fen() : null;
-  const back = /\b(back|recapture|retake|after that|and then|then)\b/.test(plain(text));
-  if (back) add(afterReply, reply?.slice(2, 4));
-  add(e.sees?.fen, e.sees?.last);
-  add(m.fenBefore, m.prev?.uci.slice(2, 4));
-  add(m.fenAfter, m.uci.slice(2, 4));
-  add(afterReply, reply?.slice(2, 4));
-  for (const b of boards) {
-    const r = readMove(text, b);
-    if (r.what === 'move' && !r.other && r.moves.length === 1) return { kind: 'ask', about: 'try', uci: r.moves[0], fen: b.fen };
+  const afterReply = reply ? after(m.fenAfter, reply) : null;
+  const board = (fen: string | null | undefined, last?: string): MoveBoard[] => (fen ? [{ fen, me: e.me, ...(last ? { last } : {}) }] : []);
+  const sees = board(e.sees?.fen, e.sees?.last), before = board(m.fenBefore, m.prev?.uci.slice(2, 4)), then = board(m.fenAfter, m.uci.slice(2, 4)), replied = board(afterReply, reply?.slice(2, 4));
+  const once = (bs: MoveBoard[]): MoveBoard[] => bs.filter((b, k) => bs.findIndex((x) => x.fen === b.fen) === k);
+  const asked = (uci: string, fen: string, lead: Lead | null, clear: boolean): Hearing => (clear && short && !WHY_ELSE.test(t) ? sure : guess)({ kind: 'ask', about: 'try', uci, fen, ...(lead?.moves.length ? { lead } : {}) });
+
+  const line = lineIn(text, once([...sees, ...then, ...before, ...replied]), m);
+  if (line) {
+    const lead = { fen: line.fen, moves: line.moves.slice(0, -1) };
+    return asked(line.moves.at(-1)!, lead.moves.reduce((f, u) => after(f, u) ?? f, lead.fen), lead, line.whole);
+  }
+  // he names an answer to a move that nobody can play here: on any other board it would be the answer to something else
+  if (isAnswer(t)) return null;
+  const answer = answerToIt(t);
+  const back = !!answer || /\b(back|recapture|retake|after that|and then|then)\b/.test(t);
+  for (const b of once([...(back ? replied : []), ...sees, ...before, ...then, ...replied])) {
+    const r = readMove(answer ?? text, b);
+    if (r.what !== 'move' || r.other || r.moves.length !== 1 || (!answer && comesLater(text, r.moves[0], b))) continue;
+    // their answer is played first, and he does not see it yet
+    return asked(r.moves[0], b.fen, reply && b.fen === afterReply && e.sees?.fen !== afterReply ? { fen: m.fenAfter, moves: [reply] } : null, true);
   }
   return null;
 }

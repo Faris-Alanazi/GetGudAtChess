@@ -13,6 +13,7 @@ import { factsOf } from '../../coach/brain/hear/replies';
 import type { PageButton } from '../../coach/brain/hear/respond';
 import { fearBoard, planBoard, writeMove } from '../../coach/brain/judge';
 import { ending, justSaid, momentNow, questionOf, testNow, triesUsed, type Stage } from '../../coach/brain/lesson';
+import { momentId } from '../../coach/brain/moments';
 import { habitWords, lessonsSoFar } from '../../coach/brain/next';
 import { useLessons } from '../../coach/brain/store';
 import { MINDS, STYLES } from '../../coach/brain/talk';
@@ -190,6 +191,16 @@ export default function LessonView({ game, analysis }: { game: GameRecord; analy
   if (allSeen && sight.told && m?.spot) after.push({ key: `${part}:more`, who: 'coach', text: LECTURE[m.spot] });
   const over = stage === 'end' ? overAll() : null;
   if (over) after.push({ key: 'end:over', who: 'coach', text: over });
+
+  // the board shows no reason for the better move: with a key the coach's AI says what it sees there, once
+  const bare = stage === 'why' && !revisit && m?.why.bare ? momentId(m) : null;
+  const reasoned = useRef(new Set<string>());
+  const { reason } = talk;
+  useEffect(() => {
+    if (!bare || reasoned.current.has(bare)) return;
+    reasoned.current.add(bare);
+    reason();
+  }, [bare, reason]);
 
   const { aloud } = talk;
   const coachLines = [

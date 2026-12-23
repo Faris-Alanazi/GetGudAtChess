@@ -1,10 +1,11 @@
 // Reads the user's saved data (games, analyses) and keeps the coach's own records,
 // all as JSON files in app/local-data/ through the file store's safe write.
 import path from 'node:path';
+import type { Effort } from '../../src/coach/protocol';
 import type { Drill, GameAnalysis, GameRecord, Settings } from '../../src/contracts/types';
 import { readCollection, recordExists, removeRecord, writeRecord } from '../fileStore';
 import { getAppRoot } from './env';
-import { TALK_MODEL, currentModel } from './models';
+import { CHAT_MODELS, EFFORTS, TALK_MODEL, bestEffort, currentEffort, currentModel } from './models';
 
 export const COL = {
   sessions: 'coach_sessions',
@@ -73,6 +74,7 @@ export async function drills(): Promise<Drill[]> {
 export interface CoachSettings {
   id: 'coach';
   chatModel: string;
+  effort: Effort;
   voiceId?: string;
   voiceName?: string;
   dailyCapUsd: number;
@@ -81,6 +83,7 @@ export interface CoachSettings {
 export const DEFAULT_COACH_SETTINGS: CoachSettings = {
   id: 'coach',
   chatModel: TALK_MODEL,
+  effort: bestEffort(TALK_MODEL),
   dailyCapUsd: 2,
 };
 
@@ -88,7 +91,22 @@ export async function coachSettings(): Promise<CoachSettings> {
   const list = await readAll<Partial<CoachSettings> & { id: string; summaryModel?: string; wrapUpModel?: string; speak?: boolean }>(COL.settings);
   // an older file also has a model for summaries, one for wrap-ups, and a switch for the voice (now one of the app's settings)
   const { summaryModel: _s, wrapUpModel: _w, speak: _v, ...saved } = list.find((r) => r.id === 'coach') ?? { id: 'coach' };
-  return { ...DEFAULT_COACH_SETTINGS, ...saved, id: 'coach', chatModel: currentModel(saved.chatModel) };
+  const chatModel = currentModel(saved.chatModel);
+  return { ...DEFAULT_COACH_SETTINGS, ...saved, id: 'coach', chatModel, effort: currentEffort(saved.effort, chatModel) };
+}
+
+/** What he picked on the Settings page, as far as it makes sense. Another model begins at the level that is best for it. */
+export function withChoices(cur: CoachSettings, body: Record<string, unknown>): CoachSettings {
+  const next: CoachSettings = { ...cur };
+  if (typeof body.chatModel === 'string' && CHAT_MODELS.includes(body.chatModel) && body.chatModel !== cur.chatModel) {
+    next.chatModel = body.chatModel;
+    next.effort = bestEffort(body.chatModel);
+  }
+  next.effort = EFFORTS.find((e) => e === body.effort) ?? next.effort;
+  if (typeof body.voiceId === 'string' && /^[A-Za-z0-9]{8,40}$/.test(body.voiceId)) next.voiceId = body.voiceId;
+  if (typeof body.voiceName === 'string') next.voiceName = body.voiceName.slice(0, 60);
+  if (typeof body.dailyCapUsd === 'number' && body.dailyCapUsd >= 0.1 && body.dailyCapUsd <= 50) next.dailyCapUsd = Math.round(body.dailyCapUsd * 100) / 100;
+  return next;
 }
 
 // ---------- daily spend ----------

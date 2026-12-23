@@ -3,6 +3,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { fileURLToPath } from 'node:url';
 import type { GameRecord } from '../../src/contracts/types';
+import { openingsTable } from '../../src/eval/openings';
 import { OPENINGS, openingById } from '../../src/course/lines';
 import { pathOf, treeOf } from '../../src/course/tree';
 import { serverBook } from './book';
@@ -55,6 +56,20 @@ describe('an opening of the course by its name', () => {
     expect(f().his_games).toMatchObject({ games: 3, won: 1, drawn: 0, lost: 2 });
     const left = f().his_games.where_he_leaves_the_course.find((x: { moves: string[] }) => x.moves.join(' ') === ADVANCE.join(' '));
     expect(left).toMatchObject({ games: 2, he_played: [{ san: other, games: 2 }], the_course_plays: { san: course, because: node.children[0].idea } });
+  });
+
+  it('the numbers are those of Progress; where Progress has no such opening it is said what is counted', () => {
+    // it begins like a Caro-Kann and ends up as something else: Progress files it there
+    const away = game('away', 5, '', { result: 'win', pgn: "1. e4 c6 2. Bc4 e5 3. Nf3 Nf6 4. d3 Bc5 *" });
+    const list = [...games, away];
+    const row = openingsTable(list, {}, 'all', serverBook()).find((r) => r.color === 'black' && r.family === 'Caro-Kann Defense')!;
+    expect(row.games).toBe(3);
+    const his = facts({ name: 'the caro kann' }, { games: list }).his_games;
+    expect(his).toMatchObject({ games: row.games, won: row.wins, drawn: row.draws, lost: row.losses });
+    expect(his).not.toHaveProperty('these_are');
+    const slav = openingById('slav')!;
+    const queens = game('queens', 6, '', { pgn: '1. d4 d5 2. Nf3 Nf6 3. e3 e6 *' });
+    expect(facts({ name: slav.title }, { games: [...games, queens] }).his_games).toMatchObject({ games: 1, lost: 1, these_are: `all his games that began ${slav.start}` });
   });
 
   it('their first answers and what he plays against each', () => {

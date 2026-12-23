@@ -105,6 +105,20 @@ describe('what the better move does', () => {
   });
 });
 
+describe('what it does about their best answer', () => {
+  // 1.f4 d5 2.Bd3 is on the board: Black can put a pawn on e5, or let White put one there
+  const RACE = 'rnbqkbnr/pp2pppp/2p5/3p4/4PP2/3B4/PPPP2PP/RNBQK1NR b KQkq - 1 3';
+  it('says more than a pawn it attacks, or than a pawn in the middle', () => {
+    expect(words(RACE, 'g8f6', 'e7e5').better).toBe('it attacks their pawn on f4');
+    expect(words(RACE, 'g8f6', 'e7e5', YOU, { played: 'e4e5' }).better).toBe('it takes the square e5 before their pawn gets there');
+  });
+  it('a piece it goes for, or a new piece, says enough', () => {
+    const open = 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 2';
+    expect(words(open, 'h7h6', 'a7a6', YOU, { played: 'f1b5' }).better).toBe('after it, bishop to b5 lets you take the bishop there');
+    expect(words(open, 'h7h6', 'g8f6', YOU, { played: 'd2d4' }).better).toBe('it brings a new knight out and attacks their pawn on e4');
+  });
+});
+
 describe('what the played move did', () => {
   it('moved a piece that was out already', () => {
     expect(words(OPEN, 'c6a5', 'g8f6').played).toBe('Your knight was out already, while a knight and two bishops are still at home.');

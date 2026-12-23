@@ -33,12 +33,12 @@ const LETTER: Record<string, string> = { K: 'king', Q: 'queen', R: 'rook', B: 'b
 
 export function thingsIn(text: string): string[] {
   const out = THINGS.filter(([, re]) => re.test(low(text))).map(([name]) => name);
-  // his own typing has small letters: "nxe5"
-  const t = text.replace(/\b([kqrbn])(?=x?[a-h][1-8]\b)/g, (x) => x.toUpperCase());
+  // his own typing has small letters: "nxe5". A small b is the b pawn ("bxc6"); in his words it may be the bishop (thingsHeard)
+  const t = text.replace(/\b([kqrn])(?=x?[a-h][1-8]\b)/g, (x) => x.toUpperCase());
   for (const m of t.matchAll(WRITTEN)) {
     out.push(m[5]);
     if (m[1]) out.push(LETTER[m[1]]);
-    if (m[4]) out.push('take');
+    if (m[4]) out.push('take', ...(m[1] ? [] : ['pawn']));   // "bxc6": the b pawn takes
   }
   if (/\bO-O|\b0-0/.test(text)) out.push('castle');
   return [...new Set(out)];
@@ -47,7 +47,7 @@ export function thingsIn(text: string): string[] {
 /** The same for his own words, which often come through speech to text: "F seven", "have seven", "see three". */
 export function thingsHeard(his: string): string[] {
   const t = plain(his);
-  return [...new Set([his, t, bySound(t.split(' '))?.join(' ') ?? ''].flatMap(thingsIn))];
+  return [...new Set([his, his.replace(/\bb(?=x?[a-h][1-8]\b)/g, 'B'), t, bySound(t.split(' '))?.join(' ') ?? ''].flatMap(thingsIn))];
 }
 
 /** The six answers to "What did you have in mind?" stand on the buttons. */

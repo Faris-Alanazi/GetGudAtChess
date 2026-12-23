@@ -6,6 +6,7 @@ import type { Color, GameAnalysis, GameRecord, LedgerEvent, MoveRecord, SpotId }
 import { BIG_MISTAKE_LOSS, DECIDED, MISTAKE_LOSS } from '../../contracts/config';
 import type { MoveFacts } from '../protocol';
 import { load, mateInOneMoves, nullMoveFen, uciToSan, winningCaptures } from '../../core/board';
+import { lineLength, playLine, WINDOW, winOf } from '../../core/line';
 import { phaseOf } from '../../core/phases';
 import { isObvious, specialsOf } from '../../core/special';
 import { spotOfMove } from '../../core/spots';
@@ -85,9 +86,23 @@ function toMoment({ line, deep, ...x }: Costly): LessonMoment | null {
   return { ...x, kind, ask: askOf(kind, why, deep, x.fenBefore, x.refutation), why, best: { uci: line[0], san, line }, decided: false };
 }
 
+/** What he had instead was there to be seen: something that could just be taken, or a line that wins within two of his moves. And nothing else comes near it. */
+function inSight({ fenBefore, color, best, lines }: LessonMoment): boolean {
+  if (lines[1] && lines[0].win - lines[1].win < CLEARLY) return false;
+  const win = winOf(playLine(fenBefore, best.line, lineLength(WINDOW)), color === 'white' ? 'w' : 'b');
+  return (!!win && win.at <= 3) || winningCaptures(fenBefore).some((x) => x.uci === best.uci);
+}
+const CLEARLY = 8;
+
+/** He is asked for the better move and has just found it: "this move" would be that one. So the one he played gets its name. */
+function byName(why: MoveWhy, it: string): MoveWhy {
+  const named = (t: string) => t.replace(/^After this move\b/, `After ${it}`).replace(/^This lets (them|their \w+)\b/, (_, who: string) => `After ${it} ${who === 'them' ? 'they' : who} can`);
+  return { ...why, summary: named(why.summary), steps: why.steps.map((s) => ({ ...s, text: named(s.text) })) };
+}
+
 /** One costly move as a moment, or null when its saved analysis cannot explain it. */
 export function momentOf(gameId: string, m: MoveRecord, e: LedgerEvent, prev: MoveRecord | undefined): LessonMoment | null {
-  return toMoment({
+  const x = toMoment({
     gameId, ply: m.ply, moveNumber: m.moveNumber, color: m.color, san: m.san, uci: m.uci, fenBefore: m.fenBefore, fenAfter: m.fenAfter,
     ...(prev ? { prev: { fen: prev.fenBefore, uci: prev.uci, san: prev.san } } : {}),
     ...(e.spot && isSpotId(e.spot) ? { spot: e.spot } : {}),
@@ -98,6 +113,8 @@ export function momentOf(gameId: string, m: MoveRecord, e: LedgerEvent, prev: Mo
     line: m.lines?.[0]?.pv?.length ? m.lines[0].pv : m.bestUci ? [m.bestUci] : [],
     deep: e.depthPlies ?? 1,
   });
+  // nobody sees that far what they do to him; but the better move can still be asked for
+  return x && !x.ask && inSight(x) ? { ...x, ask: 'move', why: byName(x.why, x.color === 'black' ? `...${x.san}` : x.san) } : x;
 }
 
 /** The same for a move he has just played on the Play page, from the engine's look at it. `prev`: their move just before. */
@@ -129,12 +146,16 @@ function sameSlip(a: LessonMoment, b: LessonMoment): boolean {
   return point(a) !== '' && point(a) === point(b);
 }
 
-/** How much a moment teaches: its cost, more when it decided the game and the board can say why, less when all was lost already. */
+/**
+ * How much a moment teaches: its cost, more when it decided the game and the board can say why, less when all was lost already,
+ * and least when there is only the engine's word for it.
+ */
 export function weight(x: LessonMoment, focus: readonly SpotId[] = []): number {
   const said = x.why.kind !== 'quiet' && x.why.mechanism !== 'other' && x.why.how !== 'later';
   let w = x.cost;
   if (x.decided) w *= 2;
   if (!said) w *= 0.55;
+  if (x.why.bare) w *= 0.6;
   if (!x.ask) w *= 0.6;
   if (x.winBefore < 20) w *= 0.35;
   else if (x.winBefore < 35) w *= 0.7;

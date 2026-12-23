@@ -22,6 +22,25 @@ describe('one costly move as a moment: what kind it is, and what he is asked', (
     expect(moment(SLIPS.mate).ask).toBe('reply');
     expect(moment({ ...SLIPS.mate, depthPlies: 9 }).ask).toBeNull();
   });
+  it('what they do to him shows only many moves later, but the better move was there to be seen: that is asked', () => {
+    // the pawn on h6 can take the bishop; after the queen move a pawn falls four moves later
+    const s: Slip = {
+      fen: 'r2qk2r/pp3pp1/2n1pn1p/4N1B1/Qb1pP1P1/3P3P/PP2KP2/R4B1R b kq - 1 15', uci: 'd8d6', refutation: ['g5f6', 'g7f6', 'e5c6', 'b7c6', 'a1c1', 'e8g8', 'c1c6', 'd6b8'],
+      best: ['h6g5', 'e5c6', 'b7c6', 'a4b4', 'a8b8'], before: 68, after: 48, depthPlies: 7,
+    };
+    const x = moment(s);
+    expect(x).toMatchObject({ kind: 'unsafe', ask: 'move' });
+    // he has just found the better move: "this move" would be that one
+    expect(x.why.steps[0].text).toMatch(/^After \.\.\.Qd6 they win your pawn\./);
+    expect([x.why.summary, ...x.why.steps.map((y) => y.text)].join(' ')).not.toMatch(/this move|This lets/);
+    // as good as something else, or nothing that anybody sees: it is only explained
+    const { m, e } = records(s);
+    expect(momentOf('g', { ...m, lines: [m.lines![0], { ...m.lines![0], uci: 'd8a5', win: 64 }] }, e, undefined)!.ask).toBeNull();
+    expect(moment({ ...s, best: ['a7a5', 'e5c6', 'b7c6'] }).ask).toBeNull();
+    // a checkmate many moves deep, while a queen stood there to be taken
+    const mate = moment({ fen: '4r1k1/8/8/3n4/8/1B6/5PPP/3R2K1 w - - 0 1', uci: 'd1d2', refutation: ['e8e1'], best: ['b3d5', 'g8f8'], before: 99, after: 0, depthPlies: 9 });
+    expect(mate).toMatchObject({ kind: 'unsafe', ask: 'move', why: { summary: 'After Rd2 they can give checkmate at once: rook to e1.' } });
+  });
   it('in check nobody can pass: the threat is asked as their reply', () => {
     // the rook gives check and attacks the bishop; the king steps away and the bishop falls
     const x = moment({ fen: '4k3/8/8/8/8/8/8/r1B1K3 w - - 0 1', uci: 'e1d2', refutation: ['a1a2', 'd2e3'], best: ['e1f2'], before: 50, after: 30 }, {});
@@ -99,6 +118,11 @@ describe('the moments of a game', () => {
     expect(out.map((x) => x.ply)).toEqual([...out.map((x) => x.ply)].sort((x, y) => x - y));
     // a weaker calm move is the first one to be left out
     expect(out.some((x) => x.kind === 'better')).toBe(false);
+  });
+  it('a moment for which there is only the engine\'s word counts least', () => {
+    const x = moment(SLIPS.quiet);
+    expect(x.why.bare).toBeUndefined();
+    expect(weight({ ...x, why: { ...x.why, bare: true } })).toBeLessThan(weight(x));
   });
   it('the move that decided the game is among them, even with costlier ones around', () => {
     const { g, a } = game([at(SLIPS.freePiece, 11), at(SLIPS.fork, 21), at(SLIPS.mate, 31), at(SLIPS.ignored, 61, { before: 60, after: 10 })]);

@@ -52,6 +52,11 @@ export const LINE_COLOR: Record<LineTone, string> = { red: 'var(--color-bad)', b
 export const SAFE_NAME = 'Safe?';
 /** The one Safe? sentence: every screen and the coach use this constant, never their own words. */
 export const SAFE_QUESTION = `${SAFE_NAME} After my move, can they check, take or attack?`;
+/** The question that catches a mistake, word for word as beside every board. */
+export function questionWords(q: { line: LineId; safe: boolean }): string {
+  const line = FRAMEWORK.find((l) => l.id === q.line)!;
+  return q.safe ? SAFE_QUESTION : `${line.name} ${line.question}`;
+}
 /** Why Safe? sits under Threat?, said once (the Train page, the shield's tooltip). */
 export const SAFE_WHY = 'Safe? is the Threat? question asked about your own move. Ask it before you let go of the piece, whichever step found the move.';
 

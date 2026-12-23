@@ -1,25 +1,34 @@
-// The microphone of a talk with the coach. One press and he talks; when he stops, his words go in as if he had typed them;
-// the coach answers aloud, and when he has finished, it listens again, until the next press (callController.ts does the
-// steps). It never listens while the coach speaks, so the coach never hears himself.
+// The microphone of a talk with the coach, on the page: the hands-free mode (voice/voiceMode.ts) with the real microphone, the
+// listening service and the coach's voice. What he says goes into the field (TalkBox.tsx), and from there it is sent.
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { coachApi } from '../api';
-import { CallController, type CallState } from '../callController';
-import { openMic } from '../micInput';
+import { LiveLine } from '../voice/line';
+import { openMic } from '../voice/mic';
+import { VoiceMode, type VoiceState } from '../voice/voiceMode';
 
 export interface MicSetup {
-  /** What he said. */
-  onWords: (text: string) => void;
   /** Resolves when the coach's voice has said everything. */
   voiceIdle: () => Promise<void>;
   /** Stops the coach's voice, and the rest of the answer that is still coming in. */
   voiceStop: () => void;
   /** Switched on or off: while it is on, the coach always answers aloud. */
   onSwitch?: (on: boolean) => void;
-  onError: (message: string) => void;
+  onError: (words: string) => void;
+}
+
+/** The page puts another field in the place of the one that is gone, if it has one; else nobody could switch it off. */
+const NO_FIELD_MS = 500;
+
+/** Where his words go. */
+export interface Field {
+  /** What he is saying right now; it can still change. */
+  live: (text: string) => void;
+  /** What he said between two pauses. */
+  piece: (text: string) => void;
 }
 
 export interface Mic {
-  state: CallState;
+  state: VoiceState;
   /** From the press that starts it until the one that ends it. */
   on: boolean;
   /** An element whose size follows how loud he is (a ring round the button). */
@@ -27,67 +36,56 @@ export interface Mic {
   /** The one button: starts it; while the coach speaks, stops him and listens; else ends it. */
   press: () => void;
   end: () => void;
+  /** What he is saying at this moment is written down to its end. */
+  finish: () => Promise<void>;
+  /** This field takes his words, until the function that comes back is called. */
+  into: (field: Field) => () => void;
   // the talk tells what the coach does, whatever set it off
   coachStarted: () => void;
   coachSpeaking: () => void;
-  coachDone: (ok: boolean) => void;
+  coachDone: () => void;
 }
 
-const isOn = (s: CallState): boolean => s !== 'off' && s !== 'ended';
-
 export function useMic(setup: MicSetup): Mic {
-  const [state, setState] = useState<CallState>('off');
+  const [state, setState] = useState<VoiceState>('off');
   const ring = useRef<HTMLSpanElement>(null);
-  const call = useRef<CallController | null>(null);
+  const field = useRef<Field | null>(null);
   const live = useRef(setup);
   live.current = setup;
+  const on = state !== 'off';
 
-  const loud = (level: number) => { if (ring.current) ring.current.style.transform = `scale(${(1 + Math.min(0.55, Math.sqrt(level) * 1.6)).toFixed(3)})`; };
-
-  const end = useCallback(() => call.current?.end(), []);
-  const start = useCallback(() => {
-    const c = new CallController({
-      openMic: (onLevel) => openMic(onLevel),
-      transcribe: (audio) => coachApi.stt(audio),
-      ask: (text) => live.current.onWords(text),
-      speakerIdle: () => live.current.voiceIdle(),
-      stopSpeaking: () => live.current.voiceStop(),
-      onState: (s) => {
-        if (s !== 'listening') loud(0);
-        // something went wrong and it stopped listening: nothing to resume here, the next press starts it again
-        if (s === 'paused') { window.setTimeout(() => c.end(), 0); return; }
-        setState(s);
-        if (s === 'ended') {
-          if (call.current === c) call.current = null;
-          live.current.onSwitch?.(false);
-        }
-      },
-      onLevel: loud,
-      onError: (m) => live.current.onError(m),
-    });
-    call.current = c;
-    live.current.onSwitch?.(true);
-    void c.start();
-  }, []);
-
-  const press = useCallback(() => {
-    const c = call.current;
-    if (!c?.active) start();
-    else if (c.state === 'speaking') c.interrupt();
-    else c.end();
-  }, [start]);
+  const [mode] = useState(() => new VoiceMode({
+    openMic,
+    openLine: (rate, events) => new LiveLine(rate, coachApi.listenAt, events),
+    voiceIdle: () => live.current.voiceIdle(),
+    voiceStop: () => live.current.voiceStop(),
+    onState: setState,
+    onLevel: (level) => { if (ring.current) ring.current.style.transform = `scale(${(1 + Math.min(0.55, Math.sqrt(level) * 1.6)).toFixed(3)})`; },
+    onLive: (text) => field.current?.live(text),
+    onPiece: (text) => field.current?.piece(text),
+    onError: (words) => live.current.onError(words),
+  }));
+  useEffect(() => { live.current.onSwitch?.(on); }, [on]);
 
   // the microphone is let go when the talk closes or the page is left
   useEffect(() => {
-    const leave = () => call.current?.end();
+    const leave = () => mode.end();
     window.addEventListener('pagehide', leave);
     return () => { window.removeEventListener('pagehide', leave); leave(); };
-  }, []);
+  }, [mode]);
+
+  const into = useCallback((f: Field) => {
+    field.current = f;
+    return () => {
+      if (field.current !== f) return;
+      field.current = null;
+      window.setTimeout(() => { if (!field.current) mode.end(); }, NO_FIELD_MS);
+    };
+  }, [mode]);
 
   return useMemo(() => ({
-    state, on: isOn(state), ring, press, end,
-    coachStarted: () => call.current?.coachStarted(),
-    coachSpeaking: () => call.current?.coachSpeaking(),
-    coachDone: (ok: boolean) => void call.current?.coachDone(ok),
-  }), [state, press, end]);
+    state, on, ring, into,
+    press: () => mode.press(), end: () => mode.end(), finish: () => mode.finish(),
+    coachStarted: () => mode.coachStarted(), coachSpeaking: () => mode.coachSpeaking(), coachDone: () => void mode.coachDone(),
+  }), [state, on, into, mode]);
 }

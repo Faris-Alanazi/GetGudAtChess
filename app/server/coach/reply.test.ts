@@ -10,6 +10,7 @@ import type { CoachEvent } from '../../src/coach/protocol';
 import { runChatTurn, type ChatRequest } from './chat';
 import { COL, coachSettings, save, setDataDir } from './data';
 import { setAppRoot } from './env';
+import { ROOM, bestEffort } from './models';
 import type { CoachEngine } from './nodeEngine';
 import { DECLINED_LINE, LOST_LINE } from './reply';
 import { scripted, type Scripted } from './scripted';
@@ -96,6 +97,15 @@ describe('a reply that is broken or empty', () => {
   });
 });
 
+describe('a sentence that is stopped', () => {
+  it('the coach goes on from what he has heard, and says none of it twice', async () => {
+    const stream = scripted([{ text: ['Both sides still have all their pieces.', ' The queen takes on h7 and wins.'] }, { text: ['Both sides have all their pieces.', ' White moves first.'] }]);
+    const r = await turn('stopped-1', 'What do you see?', stream);
+    expect(r.said).toEqual(['Both sides still have all their pieces.', 'White moves first.']);
+    expect(textsOf(stream.seen[1].messages.at(-1))).toMatch(/The player has heard: .*Both sides still have all their pieces.*Go on from there/);
+  });
+});
+
 describe('when the line breaks', () => {
   it('tells it in plain words, and the same words sent again stand in the talk once', async () => {
     const stream = scripted([{ fail: new Anthropic.APIConnectionError({ message: 'offline' }) }, { text: ['Equal.'] }]);
@@ -122,10 +132,19 @@ describe('what was said on the page before his message', () => {
 describe('which model answers', () => {
   it('his saved older choice is the newest one of its family', async () => {
     await save(COL.settings, { id: 'coach', chatModel: 'claude-opus-5-5', summaryModel: 'x', wrapUpModel: 'y', dailyCapUsd: 3, speak: false });
-    expect(await coachSettings()).toEqual({ id: 'coach', chatModel: 'claude-opus-5-6', dailyCapUsd: 3 });
+    expect(await coachSettings()).toEqual({ id: 'coach', chatModel: 'claude-opus-5-6', effort: bestEffort('claude-opus-5-6'), dailyCapUsd: 3 });
     const stream = scripted([{ text: ['Equal.'] }]);
     await turn('model-1', 'Who is better?', stream);
     expect(stream.seen[0].model).toBe('claude-opus-5-6');
+  });
+
+  it('he thinks as long as Settings say, with room for it, also in a talk that has begun already', async () => {
+    const stream = scripted([{ text: ['Equal.'] }, { text: ['Still equal.'] }]);
+    await turn('effort-1', 'Who is better?', stream);
+    await save(COL.settings, { id: 'coach', chatModel: 'claude-opus-5-6', effort: 'max', dailyCapUsd: 3 });
+    await turn('effort-1', 'And now?', stream);
+    await save(COL.settings, { id: 'coach', chatModel: 'claude-opus-5-6', dailyCapUsd: 3 });
+    expect(stream.seen.map((p) => [p.output_config?.effort, p.max_tokens])).toEqual([['low', ROOM.low], ['max', ROOM.max]]);
   });
 
   it('a talk that found out he may not use it goes on with the older one', async () => {

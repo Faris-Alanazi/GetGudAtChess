@@ -56,6 +56,36 @@ function wrongClaim(fen: string, uci: string, text: string, their: 'your' | 'the
   if (/can chase it away/.test(text) && pawns.some((p) => p!.color === foe && beside(p!.square) === 1 && ahead(p!.square))) return 'a pawn can chase it';
   return null;
 }
+/**
+ * What a quiet sentence says the better move does about their best answer ("it takes the square e5 before their pawn gets there",
+ * "after it, queen to b6 lets you take the queen there"), looked up again. Undefined: the sentence says nothing of the kind.
+ */
+function wrongStop(fen: string, best: string, played: string, reply: string, text: string): string | null | undefined {
+  const at = (from: string, uci: string) => { const c = new Chess(from); const m = c.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci.slice(4, 5) || undefined }); return { c, m }; };
+  const { m: r } = at(at(fen, played).c.fen(), reply), { c, m: b } = at(fen, best);
+  const can = c.moves({ verbose: true }).some((x) => x.from === r.from && x.to === r.to && c.get(r.from)?.type === r.piece);
+  if (/^it takes the square/.test(text)) return can || b.to !== r.to || !text.includes(` ${r.to} before`) ? 'the square is still free' : null;
+  if (/^it blocks the way/.test(text)) return can || c.inCheck() ? 'the way is open' : null;
+  if (/ has to wait$/.test(text)) return can || !c.inCheck() ? 'no check that stops it' : null;
+  if (/^it stops \w+ from castling/.test(text)) return can || !/^O-O/.test(r.san) ? 'they can still castle' : null;
+  if (/ before it (?:takes|goes)/.test(text)) return b.captured !== r.piece || !(b.to === r.from || b.flags.includes('e')) ? 'that piece was not taken' : null;
+  if (/^it moves your .* away before|^it moves their .* away before/.test(text)) return b.from !== r.to || !r.captured ? 'that piece was not the one they take' : null;
+  const falls = /^after it, .* lets (?:you|them) take (?:the|your|their) (\w+) (?:there|on ([a-h][1-8]))$/.exec(text);
+  if (!falls) return undefined;
+  if (!can) return 'that answer cannot be played';
+  const on = (falls[2] ?? r.to) as Square;
+  // once with their answer to the better move, once with the same answer to the played one: only the first may lose the piece
+  const lost = (from: string) => {
+    const { c: d } = at(from, reply);
+    if (d.get(on)?.type !== TYPE[falls[1]]) return false;
+    return d.moves({ verbose: true }).some((x) => (x.to === on && !!x.captured) && (() => {
+      const { c: e } = at(d.fen(), x.from + x.to + (x.promotion ?? ''));
+      const back = e.moves({ verbose: true }).some((y) => y.to === on && !!y.captured);
+      return !back || VALUE[x.piece === 'k' ? 'q' : x.piece] <= VALUE[x.captured!] || d.attackers(on, x.color).length > d.attackers(on, x.color === 'w' ? 'b' : 'w').length;
+    })());
+  };
+  return lost(c.fen()) ? null : `nothing falls on ${on}`;
+}
 const TYPE: Record<string, string> = { pawn: 'p', knight: 'n', bishop: 'b', rook: 'r', queen: 'q', king: 'k' };
 const VALUE: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9 };
 const PIECE = '(?:a|your|their|two|three) (?:pawn|knight|bishop|rook|queen)s?';
@@ -103,7 +133,7 @@ describe('why: every costly move in the saved games', () => {
     let total = 0;
     let none = 0;
     let held = 0;
-    const quiet = { all: 0, reason: 0, claims: 0 };
+    const quiet = { all: 0, reason: 0, claims: 0, stops: 0 };
     let wins = 0;
     for (const a of analyses) {
       for (const m of a.moves) {
@@ -142,14 +172,18 @@ describe('why: every costly move in the saved games', () => {
         if (why.kind === 'quiet') {
           const best = m.lines?.[0]?.pv[0] ?? m.bestUci, reply = m.refutation?.[0];
           const better = /Better was [^:]+: ([^.]+)\./.exec(why.summary)?.[1];
+          const stop = better && best && reply ? wrongStop(m.fenBefore, best, m.uci, reply, better) : undefined;
+          if (stop !== undefined) quiet.stops++;
+          if (stop) faults.push(`${where}: ${stop}: ${m.fenBefore} ${why.summary} | ${why.steps[1]?.text}`);
           const answer = /best answer is [^:]+: ([^.]+)\./.exec(why.steps[1]?.text ?? '')?.[1];
           const looked = [
-            ...(better && best ? [wrongClaim(m.fenBefore, best, better, m.isPlayer ? 'their' : 'your')] : []),
+            ...(better && best && stop === undefined ? [wrongClaim(m.fenBefore, best, better, m.isPlayer ? 'their' : 'your')] : []),
             ...(answer && reply ? [wrongClaim(m.fenAfter, reply, answer, m.isPlayer ? 'your' : 'their')] : []),
           ];
           quiet.all++;
           quiet.claims += looked.length;
           if (looked.length || !/higher than [^.]+\.$/.test(why.summary)) quiet.reason++;
+          if (!!why.bare !== / higher than /.test(why.summary)) faults.push(`${where}: called bare or not, and the words say otherwise: ${why.summary}`);
           for (const wrong of looked) if (wrong) faults.push(`${where}: ${wrong}: ${why.summary} | ${why.steps[1]?.text}`);
         }
         const bestLine = m.lines?.[0]?.pv ?? (m.bestUci ? [m.bestUci] : []);
@@ -173,7 +207,7 @@ describe('why: every costly move in the saved games', () => {
     mkdirSync(outDir, { recursive: true });
     const lines = [
       `costly moves (10 points or more): ${total}; no explanation possible: ${none}; a guard that cannot take back: ${held}`,
-      `quiet mistakes: ${quiet.all}, with a reason: ${quiet.reason}; sentences looked up again: ${quiet.claims}`,
+      `quiet mistakes: ${quiet.all}, with a reason: ${quiet.reason}; sentences looked up again: ${quiet.claims}, about their answer: ${quiet.stops}`,
       `what is won, counted again: ${wins}`,
       ...Object.entries(counts).sort((x, y) => y[1] - x[1]).map(([k, n]) => `  ${String(n).padStart(5)}  ${k}`),
       '',

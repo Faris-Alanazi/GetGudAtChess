@@ -1,21 +1,21 @@
 // The coach's and the voice's HTTP routes. Loaded by the coach() plugin (plugin.ts) through Vite.
 // Keys stay here on the server; the browser only ever sees text, events and audio.
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { CoachEvent, CoachStatus, SessionRow } from '../../src/coach/protocol';
+import type { CoachEvent, CoachStatus } from '../../src/coach/protocol';
 import { modeOf, requestOf, runChatTurn } from './chat';
 import { plainApiError, realStream } from './claude';
-import { CapError, COL, coachSettings, save, spentToday, type CoachSettings } from './data';
+import { CapError, COL, coachSettings, save, spentToday, withChoices } from './data';
 import { forgetKeys, hasKey, keysFile, setAppRoot } from './env';
 import { handleKeySave } from './keys';
 import { getEngine } from './nodeEngine';
 import { PLAY_CHECK_NODES, PlayInputError, lastMoveFacts, parsePlay, playCheckOf, prepareLook } from './play';
-import { CHAT_MODELS } from './models';
+import { CHAT_MODELS, EFFORTS } from './models';
 import { PRICES_CHECKED_ON } from './prices';
 import { inTurn } from './queue';
-import { SESSION_ID_RE, listIncidents, listSessions, loadSession } from './session';
+import { SESSION_ID_RE, listIncidents, loadSession, sessionRows } from './session';
 import { endSession } from './summaries';
 import { coachKnows, sessionMessages } from './knows';
-import { VoiceError, forgetVoices, listVoices, speak, transcribe } from './voice';
+import { VoiceError, forgetVoices, listVoices, listenAt, speak } from './voice';
 
 class HttpError extends Error {
   constructor(public status: number, message: string) {
@@ -73,6 +73,8 @@ async function status(): Promise<CoachStatus> {
     // one model does the talking and the explaining; the summary at the end is always the small one's (models.ts)
     models: { chat: s.chatModel },
     modelChoices: { chat: CHAT_MODELS },
+    effort: s.effort,
+    effortChoices: EFFORTS,
     voiceId: s.voiceId,
     voiceName: s.voiceName,
     dailyCapUsd: s.dailyCapUsd,
@@ -82,13 +84,7 @@ async function status(): Promise<CoachStatus> {
 }
 
 async function saveSettings(body: Record<string, unknown>) {
-  const cur = await coachSettings();
-  const next: CoachSettings = { ...cur };
-  if (typeof body.chatModel === 'string' && CHAT_MODELS.includes(body.chatModel)) next.chatModel = body.chatModel;
-  if (typeof body.voiceId === 'string' && /^[A-Za-z0-9]{8,40}$/.test(body.voiceId)) next.voiceId = body.voiceId;
-  if (typeof body.voiceName === 'string') next.voiceName = body.voiceName.slice(0, 60);
-  if (typeof body.dailyCapUsd === 'number' && body.dailyCapUsd >= 0.1 && body.dailyCapUsd <= 50) next.dailyCapUsd = Math.round(body.dailyCapUsd * 100) / 100;
-  await save(COL.settings, next);
+  await save(COL.settings, withChoices(await coachSettings(), body));
   return status();
 }
 
@@ -189,22 +185,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, appRoot: string
     res.end();
     return true;
   }
-  if (p === '/api/voice/stt' && method === 'POST') {
-    const audio = await readRaw(req, 15 * 1024 * 1024);
-    const text = await transcribe(audio, String(req.headers['content-type'] ?? 'audio/webm'));
-    return send(res, 200, { text }), true;
-  }
+  if (p === '/api/voice/listen' && method === 'POST') return send(res, 200, { url: await listenAt(Number((await readJson(req)).rate)) }), true;
   send(res, 404, { error: 'Not found' });
   return true;
-}
-
-async function sessionRows(): Promise<SessionRow[]> {
-  const all = await listSessions();
-  return all.map((s) => ({
-    id: s.id, mode: s.mode ?? 'review', gameId: s.gameId, createdAt: s.createdAt, updatedAt: s.updatedAt,
-    costUsd: s.costUsd, incidents: s.incidents, lines: s.transcript.length,
-    firstLine: s.transcript.find((t) => t.role === 'coach')?.text, summary: s.summary, ended: !!s.ended,
-  }));
 }
 
 /** Answers /api/coach/* and /api/voice/*; returns false for anything else. */

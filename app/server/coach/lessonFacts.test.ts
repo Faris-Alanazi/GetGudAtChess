@@ -162,6 +162,7 @@ describe('what the coach is told once the answer is out', () => {
     expect(says).toContain('Nd4');
     expect(says).toMatch(/moves 21 and 31/);
     expect(says).toContain('why can he take it?');
+    expect(says).toContain('as the page shows it: "Safe? After my move, can they check, take or attack?"');
     expect(says).toMatch(/Steps that fit now\] next, test, more/);
   });
 

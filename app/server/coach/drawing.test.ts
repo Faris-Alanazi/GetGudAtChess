@@ -86,6 +86,22 @@ describe('a sentence becomes a drawing', () => {
     expect(takeSentences('Why? Look here.', true).sentences).toEqual(['Why?', 'Look here.']);
   });
 
+  it('the name of a question goes with what is said about it', () => {
+    expect(takeSentences('Threat? Their bishop looks at f2. Castle first.', true).sentences).toEqual(['Threat? Their bishop looks at f2.', 'Castle first.']);
+    expect(takeSentences('Safe?\nThe knight on d4 has no guard.', true).sentences).toEqual(['Safe? The knight on d4 has no guard.']);
+    expect(takeSentences('Look first. Chance? What can you take?', true).sentences).toEqual(['Look first.', 'Chance? What can you take?']);
+    // while it still comes in, the name waits for the rest
+    expect(takeSentences('Threat? Their bis', false)).toEqual({ sentences: [], rest: 'Threat? Their bis' });
+    // nothing follows: then it stands alone
+    expect(takeSentences('Which one did you skip? Threat?', true).sentences).toEqual(['Which one did you skip?', 'Threat?']);
+  });
+
+  it('little pictures are left out, and one alone is no sentence', () => {
+    expect(takeSentences('Nice one! 😄', true).sentences).toEqual(['Nice one!']);
+    expect(takeSentences('That hurt 😬. Look at f2. ♟️', true).sentences).toEqual(['That hurt.', 'Look at f2.']);
+    expect(takeSentences('...', true).sentences).toEqual([]);
+  });
+
   it('ends a sentence at a number followed by a line break', () => {
     expect(takeSentences('It went from 65 to 54.\n\nCastle next.', true).sentences).toEqual(['It went from 65 to 54.', 'Castle next.']);
     expect(takeSentences('After 12. Nf3 you are fine.', true).sentences).toEqual(['After 12. Nf3 you are fine.']);
@@ -106,7 +122,13 @@ describe('words, not notation', () => {
     expect(notationToWords('After 12. Nf3 you are fine.')).toBe('After move 12, knight to f3 you are fine.');
     expect(notationToWords('Bxf7+ wins a pawn.')).toBe('Bishop takes on f7, check wins a pawn.');
     expect(notationToWords('1. e4 is fine.')).toBe('Move 1, pawn to e4 is fine.');
-    expect(notationToWords('Then O-O keeps the king safe.')).toBe('Then castles short keeps the king safe.');
+    expect(notationToWords('Then O-O keeps the king safe.')).toBe('Then castling short keeps the king safe.');
+    // the one move that is a verb: in the form the words before it want
+    for (const [code, words] of [
+      ['Your king runs into O-O-O.', 'Your king runs into castling long.'], ['Better was O-O.', 'Better was castling short.'], ['O-O was better.', 'Castling short was better.'],
+      ['Play O-O now.', 'Castle short now.'], ['He played O-O too early.', 'He castled short too early.'], ['White O-O next.', 'White castles short next.'],
+      ['You can O-O now.', 'You can castle short now.'], ['After 9. O-O you are safe.', 'After move 9, castling short you are safe.'],
+    ]) expect(notationToWords(code), code).toBe(words);
     expect(notationToWords('Look at the knight on f3.')).toBe('Look at the knight on f3.');
   });
 });

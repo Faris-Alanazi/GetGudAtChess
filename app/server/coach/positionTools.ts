@@ -1,22 +1,37 @@
 // The facts about one position, worked out with chess.js and the engine: who is better, what a move does, what each side
 // threatens, who attacks a square, and the three looks of the player's own practice.
 import { Chess, type Square } from 'chess.js';
-import type { TacticTag } from '../../src/contracts/types';
+import type { EngineLine, TacticTag } from '../../src/contracts/types';
 import { ENGINE, MISTAKE_LOSS } from '../../src/contracts/config';
 import { mateInOneMoves, nullMoveFen, winningCaptures } from '../../src/core/board';
+import { wantedOf, whyNot, writeWanted } from '../../src/core/cantPlay';
 import { detectTags } from '../../src/core/tags';
 import { coveredWords, dangerOn, dangerSentence, pictureOf, pictureWords } from '../../src/core/vision';
 import { formatScore, labelFor, scoreFromWin } from '../../src/core/win';
 import { TAG_NAMES } from '../../src/eval/names';
 import { notationToWords, sanToWords } from '../../src/coach/protocol';
 import { checkDanger } from '../vision/verify';
-import { describePosition, isSquare, playMove, uciLineToSan } from './check';
+import { describePosition, isSquare, kingHangs, playMove, tidyFen, uciLineToSan, validFen } from './check';
 import { markPunishingLine } from './drawing';
-import { Refusal, SIDE, fenArg, forPlayer, himOf, lineOut, mark, markLines, moveWords, positionResult, r1, strArg, whyLines, type Input, type ToolCtx } from './toolKit';
+import type { CoachEngine } from './nodeEngine';
+import { Refusal, SIDE, fenArg, forPlayer, himOf, learn, lineOut, mark, markLines, moveWords, positionResult, r1, strArg, whyLines, type Input, type ToolCtx } from './toolKit';
+
+/**
+ * One look of the engine for the coach: half a second on a free computer, but many seconds on a busy one, and he waits for it.
+ * So it ends after this time too. The position on the board is always looked at in the same way (three moves), and the engine
+ * keeps its last answers: the next tool, and his next question about it, need no new search.
+ */
+export const LOOK_MS = 2000;
+export const lookAt = (engine: CoachEngine, fen: string, lines = 3): Promise<EngineLine[]> => engine.analyse(fen, ENGINE.exploreNodes, lines, undefined, LOOK_MS);
+
+/** The engine looks at what is on his board while Claude reads his words: its answer is there when a tool asks for it. */
+export function lookAhead(engine: CoachEngine, fen: string | undefined): void {
+  if (fen && validFen(fen) && !kingHangs(fen)) void lookAt(engine, tidyFen(fen)).catch(() => undefined);
+}
 
 export async function evaluatePosition(ctx: ToolCtx, input: Input) {
   const fen = fenArg(ctx, input);
-  const lines = await ctx.engine.analyse(fen, ENGINE.exploreNodes, 3);
+  const lines = await lookAt(ctx.engine, fen);
   markLines(ctx, fen, lines);
   const c = new Chess(fen);
   let win = lines[0]?.win;
@@ -31,11 +46,19 @@ export async function evaluatePosition(ctx: ToolCtx, input: Input) {
   };
 }
 
+/** A move that the board will not take: the coach hears the reason, and may name the move when it passes that on. */
+function illegal(ctx: ToolCtx, fen: string, moveText: string): Refusal {
+  const w = wantedOf(fen, moveText);
+  const why = w && whyNot(fen, w, himOf(ctx) ?? SIDE(fen));
+  if (w) learn(ctx.s, writeWanted(w));
+  return new Refusal(`${moveText} cannot be played in this position (${SIDE(fen)} to move).${why ? ` Why, said to the player: "${why}" Tell them that, and never tell them to play it.` : ''}`, null);
+}
+
 export async function evaluateMoveCore(ctx: ToolCtx, fen: string, moveText: string) {
   const played = playMove(fen, moveText);
-  if (!played) throw new Refusal(`${moveText} is not a legal move in this position (${SIDE(fen)} to move).`);
-  const before = await ctx.engine.analyse(fen, ENGINE.exploreNodes, 2);
-  const after = await ctx.engine.analyse(played.fenAfter, ENGINE.exploreNodes, 1);
+  if (!played) throw illegal(ctx, fen, moveText);
+  const before = await lookAt(ctx.engine, fen);
+  const after = await lookAt(ctx.engine, played.fenAfter, 1);
   const winBefore = before[0]?.win ?? 50;
   let winAfter: number;
   if (!after.length) winAfter = new Chess(played.fenAfter).isCheckmate() ? 100 : 50;
@@ -113,14 +136,16 @@ export async function readMove(ctx: ToolCtx, input: Input) {
     uci = null;
   }
   const p = uci ? pictureOf(fen, uci) : null;
-  if (!p) throw new Refusal(`"${raw}" is not a legal move in this position.`, 'bad_tool_input');
+  if (!p) throw illegal(ctx, fen, raw);
   const viewer = himOf(ctx) ?? SIDE(fen);
   const lines = pictureWords(p, viewer);
   const of = (look: string) => lines.filter((l) => l.look === look).map((l) => notationToWords(l.text));
   // look 2 only when the engine agrees with it, as in the player's practice
   let check: 'ok' | 'check' | 'differs' = 'differs';
   try {
-    check = (await checkDanger(ctx.engine, p)).status;
+    // many small looks, one after the other
+    const quick: CoachEngine = { analyse: (f, nodes, lines, only) => ctx.engine.analyse(f, nodes, lines, only, LOOK_MS / 4), close: () => {} };
+    check = (await checkDanger(quick, p)).status;
   } catch {
     check = 'differs';
   }

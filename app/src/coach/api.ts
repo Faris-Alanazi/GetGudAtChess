@@ -44,10 +44,9 @@ export const coachApi = {
     if (!res.ok) await json(res);
     return res.blob();
   },
-  async stt(audio: Blob): Promise<string> {
-    const res = await fetch('/api/voice/stt', { method: 'POST', headers: { 'Content-Type': audio.type || 'audio/webm', 'x-coach-client': '1' }, body: audio });
-    return (await json<{ text: string }>(res)).text;
-  },
+  /** Where the page sends what he says (one line, for a quarter of an hour), and gets the words back while he talks. */
+  listenAt: (rate: number): Promise<string> =>
+    fetch('/api/voice/listen', { method: 'POST', headers: HEADERS, body: JSON.stringify({ rate }) }).then((r) => json<{ url: string }>(r)).then((x) => x.url),
   /** One coach turn. Calls `onEvent` for each event as it arrives. */
   async chat(body: {
     sessionId: string; gameId?: string; message: string; board?: BoardStateMsg;

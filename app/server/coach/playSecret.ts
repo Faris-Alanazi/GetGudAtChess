@@ -7,7 +7,7 @@ import { clausesOf, plain } from '../../src/coach/brain/hear/words';
 import { readMove } from '../../src/coach/brain/hear/moves';
 import { load } from '../../src/core/board';
 import { draw } from './boardTools';
-import { isSquare } from './check';
+import { isSquare, playMove } from './check';
 import { thingsHeard, thingsIn } from './lessonGuard';
 import { evaluateMove, evaluatePosition, listThreats } from './positionTools';
 import type { Reader } from './reader';
@@ -23,6 +23,8 @@ export interface Secret {
   last?: LastMove;
   /** Moves (UCI) and squares that were named in this position already. */
   known: ReadonlySet<string>;
+  /** From now on these are no secret either. */
+  reveal?: (names: readonly string[]) => void;
 }
 
 const to = (uci: string): string => uci.slice(2, 4);
@@ -88,6 +90,17 @@ export const keepsSecret = (r: Reader, x: Secret): Reader => ({ ...withholds(r, 
 const LEFT_OUT = 'left out: the player is still looking for their move';
 type Out = Record<string, unknown>;
 
+/**
+ * "Why not d4?": what comes of a move he has named himself is his to hear, "their pawn on d5 takes on e4" as well when a good move
+ * goes to d5. So the two squares of their answer may be spoken of. The good move itself stays unsaid (NAMES_A_MOVE).
+ */
+function answerToHis(x: Secret, out: Out): string[] {
+  const his = playMove(x.fen, (out.move as { san: string }).san)?.uci;
+  const reply = (out.punishing_line as { san: string }[] | undefined)?.[0]?.san;
+  const uci = his && x.known.has(his) && reply ? playMove(String(out.fen_after), reply)?.uci : undefined;
+  return uci ? [uci.slice(0, 2), to(uci)] : [];
+}
+
 /** The tools that would tell the move, on the board he sees. Any other position is looked at as in every talk. */
 export function secretTools(x: Secret): Record<string, Handler> {
   const pieces = (fen: string) => fen.split(' ')[0];
@@ -102,6 +115,7 @@ export function secretTools(x: Secret): Record<string, Handler> {
     evaluate_move: here(evaluateMove, ({ engine_best_move, best_line, what_goes_wrong, ...out }, hisTurn) => {
       const why = what_goes_wrong as { said_as: string; steps: string[] } | undefined;
       if (!hisTurn) return { ...out, engine_best_move, best_line, what_goes_wrong };
+      x.reveal?.(answerToHis(x, out));
       return { ...out, engine_best_move: LEFT_OUT, ...(why ? { what_goes_wrong: { ...why, steps: why.steps.filter((s) => !tells(s)) } } : {}) };
     }),
     list_threats: here(listThreats, (out) => {

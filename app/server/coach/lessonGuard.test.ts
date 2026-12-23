@@ -30,6 +30,14 @@ describe('what a coach may say while a question is open', () => {
     ok('Which fork do you see?', find('is there a fork?'));
   });
 
+  it('a move he has tried is no secret: what came of it may be said', () => {
+    const tried = heardSoFar('find', 'It\'s their turn. What do they play?', ['Move 17. You played ...Qxc6.', 'Not that one. After Qxc6+ you play ...bxc6 and nothing is lost.'],
+      ['the queen takes my queen', 'what is wrong with that, he is just trading']);
+    ok('Nothing is wrong with that trade: queen takes on c6, your pawn takes back, and you lost nothing.', tried);
+    ok('The queen trade on c6 costs you nothing, so I am after something else.', tried);
+    stopped('That trade is fine, but look at your bishop.', tried);
+  });
+
   it('names nothing he has not named', () => {
     for (const x of ['Look at the bishop.', 'Something on f3 is alone.', 'Look at Bxf3.', 'There is a fork.', 'Look at the kingside.', 'What did you leave unprotected?', 'Your king is in danger.',
       'Can they check you?', 'Think about what they can take.', 'It was hanging.', 'Watch the diagonal.', 'They want to win a piece.', 'Look at the left side.', 'It loses something.']) stopped(x, find());
